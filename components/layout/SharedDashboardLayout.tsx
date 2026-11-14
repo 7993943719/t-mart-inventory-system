@@ -15,13 +15,13 @@ import {
   UserCheck,
   Truck,
   Share2,
-  LogOut,
 } from "lucide-react";
 
 interface Props {
   businessName?: string;
   userName?: string;
   role?: string;
+  isOwner?: boolean;
   pageTitle?: string;
   onAddProduct?: () => void;
   children: React.ReactNode;
@@ -31,6 +31,7 @@ export function SharedDashboardLayout({
   businessName = "TWEB",
   userName = "Admin",
   role = "OWNER",
+  isOwner: isOwnerProp = false,
   pageTitle = "Dashboard",
   onAddProduct,
   children,
