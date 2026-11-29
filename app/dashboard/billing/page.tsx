@@ -2,7 +2,8 @@
 
 export const dynamic = "force-dynamic";
 
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { SharedDashboardLayout } from "@/components/layout/SharedDashboardLayout";
 import { createClient } from "@/lib/supabase/client";
 import { Product } from "@/lib/types";
@@ -29,7 +30,9 @@ import {
   Scan,
   ArrowLeft,
   ArrowRight,
+  ShieldAlert,
 } from "lucide-react";
+import EditReplacementClient from "./edit-replacement-client";
 
 interface CartItem {
   product: Product;
@@ -46,7 +49,7 @@ async function getNextInvoiceNumber(supabase: any) {
 
   if (error) {
     console.error("Error fetching sales invoice numbers:", error);
-    return `BILL-0001`;
+    return "BILL-0001";
   }
 
   let maxNumber = 0;
@@ -64,14 +67,39 @@ async function getNextInvoiceNumber(supabase: any) {
 
   const nextNumber = maxNumber + 1;
 
-  return `BILL-${String(nextNumber).padStart(4, "0")}`;
+  return "BILL-" + String(nextNumber).padStart(4, "0");
 }
 
 export default function BillingPage() {
+  return (
+    <Suspense fallback={<div className="p-12 text-center"><Loader2 className="w-8 h-8 animate-spin mx-auto text-blue-600" /></div>}>
+      <BillingContent />
+    </Suspense>
+  );
+}
+
+function BillingContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const hasEditParameter = searchParams ? searchParams.has("editSaleId") : false;
+  const rawEditSaleId = searchParams ? searchParams.get("editSaleId") : null;
+
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const isMalformedEditId = hasEditParameter && rawEditSaleId !== null && rawEditSaleId.trim() !== "" && !uuidRegex.test(rawEditSaleId.trim());
+  const editSaleId = hasEditParameter && rawEditSaleId !== null && rawEditSaleId.trim() !== "" && !isMalformedEditId ? rawEditSaleId.trim().toLowerCase() : null;
+
+  const loadRequestIdRef = useRef<number>(0);
+
   const [supabase] = useState(() => createClient());
   const [products, setProducts] = useState<Product[]>([]);
   const [customersList, setCustomersList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Edit Sale State
+  const [editingSale, setEditingSale] = useState<any | null>(null);
+  const [editLoadFailed, setEditLoadFailed] = useState(false);
+  const [originalQuantities, setOriginalQuantities] = useState<Map<string, number>>(new Map());
+  const [editInitialItems, setEditInitialItems] = useState<any[]>([]);
 
   // Two-Step Billing Workflow State
   const [billingStep, setBillingStep] = useState<"SELECT_PRODUCTS" | "CART_CHECKOUT">("SELECT_PRODUCTS");
@@ -116,66 +144,261 @@ export default function BillingPage() {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = async (targetSaleId?: string, requestId?: number) => {
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+      if (!user || (requestId !== undefined && requestId !== loadRequestIdRef.current)) {
+        if (requestId !== undefined && requestId === loadRequestIdRef.current) setLoading(false);
+        return;
+      }
 
-      const { data: memberships } = await supabase
+      const { data: memberships, error: memberErr } = await supabase
         .from("business_members")
         .select("*, businesses(*)")
         .eq("user_id", user.id);
 
+      if (memberErr || (requestId !== undefined && requestId !== loadRequestIdRef.current)) {
+        if (requestId !== undefined && requestId === loadRequestIdRef.current) {
+          setEditLoadFailed(true);
+          setErrorMsg("Failed to resolve user business memberships.");
+          setLoading(false);
+        }
+        return;
+      }
+
+      if (targetSaleId && (!memberships || memberships.length === 0)) {
+        if (requestId !== undefined && requestId === loadRequestIdRef.current) {
+          setEditLoadFailed(true);
+          setErrorMsg("Access denied: No active business memberships found for user.");
+          setCurrentBillNo("BLOCKED");
+          setLoading(false);
+        }
+        return;
+      }
+
       let activeBizId = user.id;
+      let bizObj: any = null;
+      let userRole = "OWNER";
+
       if (memberships && memberships.length > 0) {
-        const biz = memberships[0].businesses;
-        setBusiness(biz);
-        setRole(memberships[0].role || "OWNER");
-        activeBizId = biz?.id || user.id;
-        if (biz?.gst_number) {
-          setGstEnabled(true);
+        const storedBizId = typeof window !== "undefined" ? localStorage.getItem("tweb_active_business_id") : null;
+        if (storedBizId) {
+          const matchedMem = memberships.find((m: any) => m.business_id === storedBizId);
+          if (!matchedMem) {
+            if (requestId !== undefined && requestId === loadRequestIdRef.current) {
+              setEditLoadFailed(true);
+              setErrorMsg("Access denied: Stored active business ID does not match user memberships.");
+              setCurrentBillNo("BLOCKED");
+              setLoading(false);
+            }
+            return;
+          }
+          activeBizId = matchedMem.business_id;
+          bizObj = matchedMem.businesses;
+          userRole = matchedMem.role || "OWNER";
+        } else {
+          const primary = memberships[0];
+          activeBizId = primary.business_id;
+          bizObj = primary.businesses;
+          userRole = primary.role || "OWNER";
         }
       }
 
-      const { data: prof } = await supabase
-        .from("profiles")
-        .select("full_name")
-        .eq("id", user.id)
-        .single();
+      if (requestId !== undefined && requestId !== loadRequestIdRef.current) return;
 
-      if (prof?.full_name) {
-        setUserName(prof.full_name);
-      }
+      setBusiness(bizObj);
+      setUserName(user.email || "Admin");
+      setRole(userRole);
 
-      const [prodsRes, custRes, nextInv] = await Promise.all([
-        supabase.rpc("get_business_products", { p_business_id: activeBizId }),
-        supabase.from("customers").select("*").eq("business_id", activeBizId).order("name"),
-        getNextInvoiceNumber(supabase),
-      ]);
+      if (targetSaleId) {
+        const { data: saleData, error: saleErr } = await supabase
+          .from("sales")
+          .select("*")
+          .eq("id", targetSaleId)
+          .eq("business_id", activeBizId)
+          .single();
 
-      if (prodsRes.data) {
-        setProducts(prodsRes.data);
+        if (requestId !== loadRequestIdRef.current) return;
+
+        if (saleErr || !saleData) {
+          setEditLoadFailed(true);
+          setErrorMsg("Could not load sale for editing or business mismatch: " + (saleErr?.message || "Not found"));
+          setCurrentBillNo("BLOCKED");
+          setLoading(false);
+          return;
+        }
+
+        const [itemsRes, paymentsRes, catalogRes] = await Promise.all([
+          supabase.from("sale_items").select("*").eq("sale_id", targetSaleId),
+          supabase.from("sales_payments").select("*").eq("sale_id", targetSaleId),
+          supabase.from("products").select("id, name").eq("business_id", activeBizId),
+        ]);
+
+        if (requestId !== loadRequestIdRef.current) return;
+
+        if (itemsRes.error) {
+          setEditLoadFailed(true);
+          setErrorMsg("Could not load sale items for editing: " + itemsRes.error.message);
+          setCurrentBillNo("BLOCKED");
+          setLoading(false);
+          return;
+        } else if (paymentsRes.error) {
+          setEditLoadFailed(true);
+          setErrorMsg("Could not verify payment ledger for editing: " + paymentsRes.error.message);
+          setCurrentBillNo("BLOCKED");
+          setLoading(false);
+          return;
+        } else {
+          const rawItems = itemsRes.data || [];
+          const activeItems = rawItems.filter((item: any) => item.is_active === true || item.is_active === null || item.is_active === undefined);
+
+          if (!Array.isArray(activeItems) || activeItems.length === 0) {
+            setEditLoadFailed(true);
+            setErrorMsg("Invoice contains no valid active items for editing.");
+            setCurrentBillNo("BLOCKED");
+            setLoading(false);
+            return;
+          }
+
+          const prodMap = new Map((catalogRes.data || []).map((p: any) => [p.id, p.name]));
+
+          const initialEditMapped = activeItems.map((item: any) => {
+            if (!item.product_id || typeof item.product_id !== "string" || item.product_id.trim() === "") {
+              throw new Error("Invalid or missing product ID in historical sale items.");
+            }
+            const rawQty = item.quantity;
+            const rawPrice = item.selling_price;
+            if (rawQty === null || rawQty === undefined || String(rawQty).trim() === "" || !Number.isFinite(Number(rawQty)) || Number(rawQty) <= 0) {
+              throw new Error(`Invalid historical quantity for item ${item.id}.`);
+            }
+            if (rawPrice === null || rawPrice === undefined || String(rawPrice).trim() === "" || !Number.isFinite(Number(rawPrice)) || Number(rawPrice) < 0) {
+              throw new Error(`Invalid historical selling price for item ${item.id}.`);
+            }
+            return {
+              product_id: item.product_id,
+              product_name: item.product_name || prodMap.get(item.product_id) || "Historical Product",
+              quantity: Number(rawQty),
+              selling_price: Number(rawPrice),
+              cost_price_at_sale: item.cost_price_at_sale !== undefined ? item.cost_price_at_sale : null
+            };
+          });
+
+          if (requestId !== loadRequestIdRef.current) return;
+
+          setEditInitialItems(initialEditMapped);
+          setCurrentBillNo(saleData.invoice_number || saleData.bill_no || "BILL-0001");
+          setCustomerName(saleData.customer_name || "Walk-in Customer");
+          setSelectedCustomerId(saleData.customer_id || null);
+          setDiscount(Number(saleData.discount || 0));
+          setPaymentMethod(saleData.payment_method || "CASH");
+
+          const existingPayments = paymentsRes.data || [];
+          const rawPaid = saleData.amount_paid;
+          const unverifiedPaid = rawPaid !== null && rawPaid !== undefined && Number.isFinite(Number(rawPaid)) ? Math.max(0, Number(rawPaid)) : 0.00;
+
+          if (rawPaid !== null && rawPaid !== undefined && !Number.isFinite(Number(rawPaid))) {
+            throw new Error("Invalid or non-finite amount_paid in sales header.");
+          }
+
+          if (rawPaid !== null && rawPaid !== undefined && Number(rawPaid) < 0) {
+            throw new Error("Negative amount_paid header value is prohibited.");
+          }
+
+          const verifiedLedgerNet = existingPayments.reduce((acc: number, p: any) => {
+            const rawAmt = p.amount;
+            if (rawAmt === null || rawAmt === undefined || !Number.isFinite(Number(rawAmt))) {
+              throw new Error("Invalid or non-finite payment amount in sales_payments ledger.");
+            }
+            const amt = Number(rawAmt);
+            const pType = (p.payment_type || "payment").toLowerCase().trim();
+            if (pType !== 'payment' && pType !== 'opening_balance' && pType !== 'refund' && pType !== 'customer_credit' && pType !== 'advance_balance') {
+              throw new Error(`Unrecognized payment_type "${p.payment_type}" in sales_payments ledger.`);
+            }
+            if (amt < 0) {
+              throw new Error("Negative payment amount in sales_payments ledger is prohibited.");
+            }
+            return pType === 'refund' ? acc - amt : (pType === 'customer_credit' || pType === 'advance_balance' ? acc : acc + amt);
+          }, 0);
+
+          if (unverifiedPaid > 0 && existingPayments.length === 0) {
+            setEditLoadFailed(true);
+            setErrorMsg(`Invoice #${saleData.invoice_number || 'BILL'} has an unverified legacy payment of ₹${unverifiedPaid.toFixed(2)} without a payment ledger record. Explicit opening-balance reconciliation via reconcile_legacy_sale_payment is required before this bill can be updated.`);
+            setCurrentBillNo("BLOCKED");
+            setLoading(false);
+            return;
+          } else if (existingPayments.length > 0 && Math.abs(verifiedLedgerNet - unverifiedPaid) > 0.01) {
+            setEditLoadFailed(true);
+            setErrorMsg(`Invoice #${saleData.invoice_number || 'BILL'} has an inconsistent payment ledger (Header Amount Paid: ₹${unverifiedPaid.toFixed(2)}, Verified Ledger Net: ₹${verifiedLedgerNet.toFixed(2)}). Financial reconciliation is required before this bill can be updated.`);
+            setCurrentBillNo("BLOCKED");
+            setLoading(false);
+            return;
+          }
+          setEditingSale({ ...saleData, verified_amount_paid: verifiedLedgerNet });
+          setLoading(false);
+        }
       } else {
-        const { data: fallbackProds } = await supabase.from("products").select("*").eq("business_id", activeBizId);
-        setProducts(fallbackProds || []);
-      }
+        const [prodsRes, custRes, nextInv] = await Promise.all([
+          supabase.rpc("get_business_products", { p_business_id: activeBizId }),
+          supabase.from("customers").select("*").eq("business_id", activeBizId).order("name"),
+          getNextInvoiceNumber(supabase),
+        ]);
 
-      if (custRes.data) {
-        setCustomersList(custRes.data);
-      }
+        if (requestId !== undefined && requestId !== loadRequestIdRef.current) return;
 
-      setCurrentBillNo(nextInv);
-    } catch (err) {
-      console.error("Failed to load billing data", err);
-    } finally {
+        if (prodsRes.data) {
+          setProducts(prodsRes.data);
+        } else {
+          const { data: fallbackProds } = await supabase.from("products").select("*").eq("business_id", activeBizId);
+          setProducts(fallbackProds || []);
+        }
+
+        if (custRes.data) {
+          setCustomersList(custRes.data);
+        }
+
+        setCurrentBillNo(nextInv);
+        setLoading(false);
+      }
+    } catch (err: any) {
+      if (requestId !== undefined && requestId !== loadRequestIdRef.current) return;
+      setEditLoadFailed(true);
+      setCurrentBillNo("BLOCKED");
+      setErrorMsg("Failed to load billing data: " + (err?.message || "Unknown error"));
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadData();
-  }, [supabase]);
+    const currentRequestId = ++loadRequestIdRef.current;
+
+    if (hasEditParameter) {
+      if (isMalformedEditId || !rawEditSaleId || rawEditSaleId.trim() === "") {
+        setLoading(false);
+        setEditingSale(null);
+        setEditInitialItems([]);
+        setEditLoadFailed(true);
+        setErrorMsg("Invalid or malformed invoice edit identifier format.");
+        return;
+      }
+      setLoading(true);
+      setEditingSale(null);
+      setEditInitialItems([]);
+      setEditLoadFailed(false);
+      setErrorMsg("");
+      loadData(editSaleId, currentRequestId);
+    } else {
+      setLoading(false);
+      setEditingSale(null);
+      setEditInitialItems([]);
+      setEditLoadFailed(false);
+      setErrorMsg("");
+      loadData(undefined, currentRequestId);
+    }
+
+    return () => {
+      loadRequestIdRef.current++;
+    };
+  }, [editSaleId, hasEditParameter, isMalformedEditId, rawEditSaleId, supabase]);
 
   // Calculations
   const subtotal = cart.reduce((acc, item) => {
@@ -498,12 +721,12 @@ export default function BillingPage() {
       businessName={business?.name || "TWEB"}
       userName={userName}
       role={role}
-      pageTitle="New Bill"
+      pageTitle={hasEditParameter ? "Edit Bill" : "New Bill"}
     >
       {/* COMPACT POS HEADER BAR WITH WORKFLOW STEP SWITCHER */}
       <div className="flex items-center justify-between rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 shadow-xs mb-2.5 flex-wrap gap-2">
         <div className="flex items-center gap-3">
-          {billingStep === "CART_CHECKOUT" && (
+          {billingStep === "CART_CHECKOUT" && !hasEditParameter && (
             <button
               type="button"
               onClick={() => setBillingStep("SELECT_PRODUCTS")}
@@ -515,10 +738,12 @@ export default function BillingPage() {
 
           <div>
             <h1 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
-              <span>New Bill</span>
-              <span className="text-xs px-2.5 py-0.5 rounded-full font-extrabold bg-blue-50 text-blue-700 border border-blue-100 uppercase">
-                {billingStep === "SELECT_PRODUCTS" ? "Step 1: Select Products" : "Step 2: Cart & Payment"}
-              </span>
+              <span>{hasEditParameter ? "Edit Bill" : "New Bill"}</span>
+              {!hasEditParameter && (
+                <span className="text-xs px-2.5 py-0.5 rounded-full font-extrabold bg-blue-50 text-blue-700 border border-blue-100 uppercase">
+                  {billingStep === "SELECT_PRODUCTS" ? "Step 1: Select Products" : "Step 2: Cart & Payment"}
+                </span>
+              )}
             </h1>
             <p className="text-[11px] font-semibold text-slate-500">
               Bill No: <strong className="text-blue-600 font-mono text-xs">{currentBillNo}</strong> • Date: <strong className="text-slate-800">{new Date().toLocaleDateString()}</strong>
@@ -561,8 +786,12 @@ export default function BillingPage() {
         </div>
       )}
 
-      {/* STEP 1: PRODUCT SELECTION WORKFLOW */}
-      {billingStep === "SELECT_PRODUCTS" && (
+      {/* MUTUALLY EXCLUSIVE BILLING INTERFACE STATES */}
+      {!hasEditParameter ? (
+        /* State 4: Standard New Bill Workflow Unchanged */
+        <>
+          {/* STEP 1: PRODUCT SELECTION WORKFLOW */}
+          {billingStep === "SELECT_PRODUCTS" && (
         <div className="space-y-2.5">
           {/* 1. CUSTOMER DETAILS SECTION (Placed FIRST at the top) */}
           <div className="bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs mb-2.5 space-y-2">
@@ -886,6 +1115,80 @@ export default function BillingPage() {
               {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <><CheckCircle2 className="w-5 h-5" /> Complete Sale (₹{grandTotal.toFixed(2)})</>}
             </button>
           </div>
+        </div>
+      )}
+      </>
+      ) : hasEditParameter && (!rawEditSaleId || rawEditSaleId.trim() === "") ? (
+        /* State 0: Empty editSaleId error screen */
+        <div className="bg-white p-12 rounded-3xl border border-rose-200 text-center space-y-4 shadow-xs mb-4">
+          <h3 className="text-base font-black text-slate-900">Invalid Edit Request</h3>
+          <p className="text-xs text-rose-700 font-semibold">The edit invoice parameter is empty.</p>
+          <button type="button" onClick={() => router.push("/dashboard/billing")} className="px-4 py-2 bg-slate-900 text-white font-extrabold text-xs rounded-xl cursor-pointer">Return to New Bill</button>
+        </div>
+      ) : isMalformedEditId ? (
+        /* State 1B: Malformed UUID Error Screen */
+        <div className="bg-white p-12 rounded-3xl border border-rose-200 text-center space-y-4 shadow-xs mb-4">
+          <div className="w-12 h-12 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <h3 className="text-base font-black text-slate-900">Malformed Edit Identifier</h3>
+          <p className="text-xs text-rose-700 font-semibold max-w-md mx-auto">The provided invoice ID (&quot;{rawEditSaleId}&quot;) is not a valid UUID format.</p>
+          <div className="flex items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => router.push("/dashboard/sales")}
+              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-4 h-4" /> Back to Sales
+            </button>
+          </div>
+        </div>
+      ) : hasEditParameter && loading ? (
+        /* State 1: Edit Invoice Loading State */
+        <div className="bg-white p-12 rounded-3xl border border-slate-200 text-center space-y-3 shadow-xs mb-4">
+          <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto" />
+          <h3 className="text-sm font-black text-slate-900">Loading Existing Bill...</h3>
+          <p className="text-xs text-slate-500 font-semibold">Fetching invoice details and bill items securely.</p>
+        </div>
+      ) : editSaleId && (editLoadFailed || !business) ? (
+        /* State 2: Edit Invoice Load Failure / Authorization Mismatch State */
+        <div className="bg-white p-12 rounded-3xl border border-rose-200 text-center space-y-4 shadow-xs mb-4">
+          <div className="w-12 h-12 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <h3 className="text-base font-black text-slate-900">Unable to Edit Invoice</h3>
+          <p className="text-xs text-rose-700 font-semibold max-w-md mx-auto">{errorMsg || "Failed to load selected invoice or business authorization failed."}</p>
+          <div className="flex items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => router.push("/dashboard/sales")}
+              className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-4 h-4" /> Back to Sales
+            </button>
+          </div>
+        </div>
+      ) : editSaleId && editingSale && editingSale.id.toLowerCase() === editSaleId.toLowerCase() ? (
+        /* State 3: Successful Edit Mode Render (EditReplacementClient with normalized UUID match, invoiceNumber, invoiceDate, and unique mount key) */
+        <div className="mb-6">
+          <EditReplacementClient
+            key={editingSale.id}
+            saleId={editingSale.id}
+            invoiceNumber={editingSale.invoice_number || editingSale.bill_no}
+            invoiceDate={editingSale.created_at}
+            businessId={business.id}
+            initialItems={editInitialItems}
+            initialDiscount={Number(editingSale.discount || 0)}
+            initialSubtotal={Number(editingSale.subtotal || 0)}
+            initialTax={Number(editingSale.tax || 0)}
+            initialPaymentMethod={editingSale.payment_method || "CASH"}
+            initialAmountPaid={Number(editingSale.verified_amount_paid ?? editingSale.amount_paid ?? 0)}
+            onUpdateComplete={() => router.push("/dashboard/sales")}
+          />
+        </div>
+      ) : (
+        <div className="p-8 bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl text-xs font-bold text-center">
+          Invalid edit state or invoice ID mismatch. <button onClick={() => router.push("/dashboard/billing")} className="underline ml-1">Return to New Bill</button>
         </div>
       )}
 
