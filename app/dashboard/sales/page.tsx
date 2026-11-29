@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { SharedDashboardLayout } from "@/components/layout/SharedDashboardLayout";
 import { createClient } from "@/lib/supabase/client";
+import { useRouter } from "next/navigation";
 import {
   ShoppingCart,
   Printer,
@@ -19,6 +20,7 @@ import {
   Filter,
   Clock,
   CheckCircle,
+  Edit,
 } from "lucide-react";
 
 const getAsiaKolkataBounds = (period: string, customStart?: string, customEnd?: string) => {
@@ -115,6 +117,7 @@ const getSalePaymentState = (sale: any) => {
 };
 
 export default function SalesPage() {
+  const router = useRouter();
   const [supabase] = useState(() => createClient());
   const [sales, setSales] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -135,6 +138,11 @@ export default function SalesPage() {
   const [billItems, setBillItems] = useState<any[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [loadingBillItems, setLoadingBillItems] = useState(false);
+  const [billPayments, setBillPayments] = useState<any[]>([]);
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("CASH");
+  const [paymentNotes, setPaymentNotes] = useState("");
+  const [savingPayment, setSavingPayment] = useState(false);
 
   // Delete Bill Confirmation Modal
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -271,13 +279,18 @@ export default function SalesPage() {
     setModalOpen(true);
     setLoadingBillItems(true);
     setBillItems([]);
+    setBillPayments([]);
+    setPaymentAmount("");
+    setPaymentNotes("");
 
     try {
-      const { data: items, error: itemsErr } = await supabase
-        .from("sale_items")
-        .select("*")
-        .eq("sale_id", sale.id);
+      const [{ data: items, error: itemsErr }, { data: payments, error: paymentsErr }] = await Promise.all([
+        supabase.from("sale_items").select("*").eq("sale_id", sale.id),
+        supabase.from("sales_payments").select("id, amount, payment_method, payment_type, notes, created_at").eq("sale_id", sale.id).eq("business_id", sale.business_id).order("created_at", { ascending: true }),
+      ]);
 
+      if (paymentsErr) throw paymentsErr;
+      setBillPayments(payments || []);
       if (itemsErr) throw itemsErr;
 
       if (!items || items.length === 0) {
@@ -310,12 +323,66 @@ export default function SalesPage() {
         })
       );
 
-      setBillItems(enriched);
+      setBillItems(
+        enriched.filter((item: any) => item.is_active !== false)
+      );
     } catch (err) {
       console.error("Failed to load bill items", err);
       setBillItems([]);
     } finally {
       setLoadingBillItems(false);
+    }
+  };
+
+  const handleRecordPayment = async () => {
+    if (!selectedBill || !activeBizId) return;
+    const amount = Number(paymentAmount);
+    const { balanceDue } = getSalePaymentState(selectedBill);
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setErrorMsg("Enter a valid payment amount greater than zero.");
+      return;
+    }
+    if (amount > balanceDue + 0.001) {
+      setErrorMsg(`Payment cannot exceed the outstanding balance of ₹${balanceDue.toFixed(2)}.`);
+      return;
+    }
+
+    setSavingPayment(true);
+    setErrorMsg("");
+    setSuccessMsg("");
+    try {
+      const { data, error } = await supabase.rpc("record_sale_payment", {
+        p_business_id: selectedBill.business_id || activeBizId,
+        p_sale_id: selectedBill.id,
+        p_amount: amount,
+        p_payment_method: paymentMethod,
+        p_payment_type: "payment",
+        p_notes: paymentNotes.trim() || "Payment recorded from Bill Details",
+        p_idempotency_key: crypto.randomUUID(),
+      });
+      if (error) throw error;
+      if (data?.success === false) throw new Error(data?.message || "Payment was not recorded.");
+
+      const [{ data: updatedSale, error: saleError }, { data: updatedPayments, error: paymentError }] = await Promise.all([
+        supabase.from("sales").select("*").eq("id", selectedBill.id).eq("business_id", selectedBill.business_id || activeBizId).single(),
+        supabase.from("sales_payments").select("id, amount, payment_method, payment_type, notes, created_at").eq("sale_id", selectedBill.id).eq("business_id", selectedBill.business_id || activeBizId).order("created_at", { ascending: true }),
+      ]);
+      if (saleError) throw saleError;
+      if (paymentError) throw paymentError;
+
+      setSelectedBill(updatedSale);
+      setBillPayments(updatedPayments || []);
+      setPaymentAmount("");
+      setPaymentNotes("");
+      await loadSalesData();
+      setSuccessMsg(`Payment of ₹${amount.toFixed(2)} recorded successfully.`);
+      window.setTimeout(() => setSuccessMsg(""), 4000);
+    } catch (err: any) {
+      console.error("Failed to record sale payment:", err);
+      setErrorMsg(err.message || "Failed to record payment.");
+    } finally {
+      setSavingPayment(false);
     }
   };
 
@@ -416,6 +483,7 @@ export default function SalesPage() {
     const discount = Number(sale.discount || 0);
     const total = Number(sale.total_amount || sale.total || 0);
     const payment = sale.payment_method || "Cash";
+    const { amountPaid: receiptPaid, balanceDue: receiptDue } = getSalePaymentState(sale);
 
     let itemsHtml = "";
     (printItems || []).forEach((item, index) => {
@@ -479,6 +547,8 @@ export default function SalesPage() {
             <div class="row"><span>Discount:</span> <span>₹${discount.toFixed(2)}</span></div>
             <div class="line"></div>
             <div class="row total-row"><span>TOTAL:</span> <span>₹${total.toFixed(2)}</span></div>
+            <div class="row"><span>Paid:</span><span>₹${receiptPaid.toFixed(2)}</span></div>
+            <div class="row"><span>Balance Due:</span><span>₹${receiptDue.toFixed(2)}</span></div>
             <p style="font-size: 11px; margin-top: 8px;">Payment: ${payment}</p>
           </div>
           <p style="text-align: center; font-size: 11px; margin-top: 16px;">Thank you for shopping!</p>
@@ -697,9 +767,23 @@ export default function SalesPage() {
                       <td className="p-4 font-bold text-slate-900">{customer}</td>
                       <td className="p-4 font-black text-emerald-600 text-sm">₹{amount}</td>
                       <td className="p-4">
-                        <span className="px-2.5 py-1 bg-slate-100 text-slate-700 font-bold text-[10px] rounded-full uppercase">
-                          {payment}
-                        </span>
+                        {(() => {
+                          const state = getSalePaymentState(sale);
+                          return (
+                            <div className="space-y-1">
+                              <span className="px-2.5 py-1 bg-slate-100 text-slate-700 font-bold text-[10px] rounded-full uppercase">
+                                {state.status}
+                              </span>
+                              <p className="text-[10px] text-slate-500">{payment}</p>
+                              {state.balanceDue > 0 && (
+                                <p className="text-[10px] font-bold text-rose-600">Due ₹{state.balanceDue.toFixed(2)}</p>
+                              )}
+                              {state.balanceDue <= 0 && (
+                                <p className="text-[10px] font-bold text-emerald-600">Paid ₹{state.amountPaid.toFixed(2)}</p>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="p-4 text-right space-x-2">
                         <button
@@ -803,24 +887,93 @@ export default function SalesPage() {
               )}
             </div>
 
-            <div className="bg-slate-900 text-white p-4 rounded-2xl space-y-1.5 font-bold">
-              <div className="flex justify-between text-slate-300 text-[11px]">
-                <span>Subtotal:</span>{" "}
-                <span>
-                  ₹{Number(selectedBill.subtotal || selectedBill.total_amount || 0).toFixed(2)}
-                </span>
-              </div>
-              <div className="flex justify-between text-slate-300 text-[11px]">
-                <span>Discount:</span>{" "}
-                <span>₹{Number(selectedBill.discount || 0).toFixed(2)}</span>
-              </div>
-              <div className="border-t border-slate-700 pt-1.5 flex justify-between text-sm font-black">
-                <span>Total:</span>{" "}
-                <span>₹{Number(selectedBill.total_amount || selectedBill.total || 0).toFixed(2)}</span>
-              </div>
-            </div>
+            {(() => {
+              const { total, amountPaid, balanceDue, status } = getSalePaymentState(selectedBill);
+              const customerCredit = Math.max(0, amountPaid - total);
+              return (
+                <>
+                  <div className="bg-slate-900 text-white p-4 rounded-2xl space-y-1.5 font-bold">
+                    <div className="flex justify-between text-slate-300 text-[11px]">
+                      <span>Subtotal:</span>
+                      <span>₹{Number(selectedBill.subtotal || total).toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-300 text-[11px]">
+                      <span>Discount:</span>
+                      <span>₹{Number(selectedBill.discount || 0).toFixed(2)}</span>
+                    </div>
+                    <div className="border-t border-slate-700 pt-1.5 flex justify-between text-sm font-black">
+                      <span>Total:</span><span>₹{total.toFixed(2)}</span>
+                    </div>
+                    <div className="border-t border-slate-700 pt-2 flex justify-between text-[11px] text-emerald-300">
+                      <span>Paid Amount:</span><span>₹{amountPaid.toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between text-[11px] text-rose-300">
+                      <span>Balance Due:</span><span>₹{balanceDue.toFixed(2)}</span>
+                    </div>
+                    {customerCredit > 0 && (
+                      <div className="flex justify-between text-[11px] text-emerald-300">
+                        <span>Customer Credit:</span><span>₹{customerCredit.toFixed(2)}</span>
+                      </div>
+                    )}
+                    <div className="pt-1 text-[10px] text-slate-300">Status: {status}</div>
+                  </div>
 
-            <div className="flex gap-3 pt-2">
+                  <div className="border border-slate-200 rounded-2xl p-4 space-y-3">
+                    <div className="flex justify-between items-center gap-2">
+                      <h4 className="font-black text-slate-800 uppercase text-[11px]">Payment History</h4>
+                      <span className="text-[10px] text-slate-400">{billPayments.length} entries</span>
+                    </div>
+                    {billPayments.length === 0 ? (
+                      <p className="text-[11px] text-slate-400">No payment ledger entries found for this bill.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {billPayments.map((entry) => {
+                          const kind = String(entry.payment_type || "payment").toLowerCase();
+                          const isRefund = kind === "refund";
+                          return (
+                            <div key={entry.id} className="flex justify-between gap-3 text-[11px] border-b border-slate-100 pb-2 last:border-0">
+                              <div>
+                                <p className="font-bold text-slate-800">{isRefund ? "Refund" : "Payment"} · {entry.payment_method || "OTHER"}</p>
+                                <p className="text-slate-400">{new Date(entry.created_at).toLocaleString()}</p>
+                                {entry.notes && <p className="text-slate-500">{entry.notes}</p>}
+                              </div>
+                              <span className={`font-black whitespace-nowrap ${isRefund ? "text-rose-600" : "text-emerald-600"}`}>
+                                {isRefund ? "−" : "+"}₹{Number(entry.amount || 0).toFixed(2)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {balanceDue > 0 && isAdminOrOwner && (
+                    <div className="border border-blue-200 bg-blue-50/60 rounded-2xl p-4 space-y-3">
+                      <h4 className="font-black text-blue-900 uppercase text-[11px]">Record Payment</h4>
+                      <p className="text-[11px] text-slate-600">Outstanding balance: <strong className="text-rose-600">₹{balanceDue.toFixed(2)}</strong></p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <label className="space-y-1 block">
+                          <span className="text-[11px] font-bold text-slate-600">Amount (₹)</span>
+                          <input type="number" min="0.01" max={balanceDue} step="0.01" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} placeholder="Enter amount" className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500" />
+                        </label>
+                        <label className="space-y-1 block">
+                          <span className="text-[11px] font-bold text-slate-600">Payment Method</span>
+                          <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500">
+                            {["CASH", "UPI", "CARD", "BANK_TRANSFER", "OTHER"].map((method) => <option key={method} value={method}>{method.replace("_", " ")}</option>)}
+                          </select>
+                        </label>
+                      </div>
+                      <input type="text" value={paymentNotes} onChange={(e) => setPaymentNotes(e.target.value)} placeholder="Notes / reference (optional)" className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs outline-none focus:border-blue-500" />
+                      <button type="button" onClick={handleRecordPayment} disabled={savingPayment || !paymentAmount} className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-black min-h-[44px]">
+                        {savingPayment ? "Recording Payment..." : "Record Payment"}
+                      </button>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+
+            <div className="flex gap-2 pt-2 flex-wrap">
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
@@ -828,6 +981,18 @@ export default function SalesPage() {
               >
                 Close
               </button>
+              {isAdminOrOwner && selectedBill && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalOpen(false);
+                    router.push(`/dashboard/billing?editSaleId=${selectedBill.id}`);
+                  }}
+                  className="px-4 py-3 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black shadow-md cursor-pointer inline-flex items-center justify-center gap-1.5 min-h-[44px]"
+                >
+                  <Edit className="w-4 h-4" /> Edit Bill
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handlePrint(selectedBill, billItems)}
