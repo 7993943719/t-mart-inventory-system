@@ -275,8 +275,17 @@ export default function EditReplacementClient({
       if (!Number.isFinite(paidAmount) || paidAmount < 0) {
         throw new Error("Paid Amount must be a finite non-negative number.");
       }
-      if (Math.abs(paidAmount - initialAmountPaid) > 0.009) {
-        throw new Error("Paid Amount changes are not yet supported by the deployed production RPC. The existing payment is preserved. A server-side atomic payment/refund adjustment RPC is required before changing this value.");
+      if (paidAmount > estimatedGrandTotal + 0.009) {
+        throw new Error("Paid Amount cannot exceed the edited invoice total.");
+      }
+      if (paidAmount < initialAmountPaid - 0.009 && settlementType !== "refund") {
+        throw new Error("Select Refund when reducing the paid amount.");
+      }
+      if (settlementType === "refund" && paidAmount >= initialAmountPaid - 0.009) {
+        throw new Error("Refund settlement must reduce the paid amount.");
+      }
+      if (settlementType === "refund" && !settlementNotes.trim()) {
+        throw new Error("Enter a reason for the payment refund adjustment.");
       }
       if (items.length === 0) {
         throw new Error("Invoice must contain at least one item.");
@@ -303,47 +312,18 @@ export default function EditReplacementClient({
         selling_price: i.selling_price,
       }));
 
-      // Try edit_sale_transaction_universal_final_r264 first, with fallbacks to edit_sale_transaction (10-param & 6-param signatures)
-      let rpcRes = await supabase.rpc("edit_sale_transaction_universal_final_r264", {
+      // One server-side transaction handles stock, invoice totals, payment/refund ledger and balances.
+      const rpcRes = await supabase.rpc("edit_sale_transaction_with_payment_adjustment", {
         p_business_id: businessId,
         p_sale_id: saleId,
         p_items: itemsPayload,
         p_discount: validDiscount,
         p_payment_method: paymentMethod,
+        p_target_amount_paid: Number(paidAmount.toFixed(2)),
         p_settlement_type: settlementType,
-        p_settlement_notes: settlementNotes,
-        p_fresh_payment: 0,
-        p_fresh_payment_method: paymentMethod,
+        p_settlement_notes: settlementNotes.trim() || null,
         p_idempotency_key: idempotencyKeyRef.current,
       });
-
-      if (rpcRes.error && rpcRes.error.message.includes("Could not find the function")) {
-        rpcRes = await supabase.rpc("edit_sale_transaction", {
-          p_business_id: businessId,
-          p_sale_id: saleId,
-          p_items: itemsPayload,
-          p_discount: validDiscount,
-          p_payment_method: paymentMethod,
-          p_settlement_type: settlementType,
-          p_settlement_notes: settlementNotes,
-          p_fresh_payment: 0,
-          p_fresh_payment_method: paymentMethod,
-          p_idempotency_key: idempotencyKeyRef.current,
-        });
-      }
-
-      if (rpcRes.error && rpcRes.error.message.includes("Could not find the function")) {
-        // The deployed six-parameter RPC does not support payment adjustments.
-        // Paid Amount changes are blocked above until an atomic server RPC is deployed.
-        rpcRes = await supabase.rpc("edit_sale_transaction", {
-          p_business_id: businessId,
-          p_sale_id: saleId,
-          p_items: itemsPayload,
-          p_discount: validDiscount,
-          p_payment_method: paymentMethod,
-          p_idempotency_key: idempotencyKeyRef.current,
-        });
-      }
 
       if (rpcRes.error) throw new Error(rpcRes.error.message || "Database RPC execution failed.");
 
@@ -607,8 +587,7 @@ export default function EditReplacementClient({
           >
             <option value="none">None (Standard)</option>
             <option value="refund">Refund</option>
-            <option value="customer_credit">Customer Credit</option>
-            <option value="advance_balance">Advance Balance</option>
+            
           </select>
         </div>
 
@@ -701,3 +680,4 @@ export default function EditReplacementClient({
     </div>
   );
 }
+
