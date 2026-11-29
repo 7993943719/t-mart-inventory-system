@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 export const dynamic = "force-dynamic";
 
@@ -98,6 +98,13 @@ function BillingContent() {
   // Edit Sale State
   const [editingSale, setEditingSale] = useState<any | null>(null);
   const [editLoadFailed, setEditLoadFailed] = useState(false);
+  const [legacyPaymentToReconcile, setLegacyPaymentToReconcile] = useState<{
+    saleId: string;
+    amount: number;
+    invoiceNumber: string;
+  } | null>(null);
+  const [legacyPaymentEvidence, setLegacyPaymentEvidence] = useState("");
+  const [reconcilingLegacyPayment, setReconcilingLegacyPayment] = useState(false);
   const [originalQuantities, setOriginalQuantities] = useState<Map<string, number>>(new Map());
   const [editInitialItems, setEditInitialItems] = useState<any[]>([]);
 
@@ -320,20 +327,21 @@ function BillingContent() {
             return pType === 'refund' ? acc - amt : (pType === 'customer_credit' || pType === 'advance_balance' ? acc : acc + amt);
           }, 0);
 
-          if (unverifiedPaid > 0 && existingPayments.length === 0) {
+          // Legacy invoices may predate sales_payments ledger creation.
+          // If no ledger rows exist, preserve the paid amount stored on the
+          // sales header. Do not fabricate a payment-ledger entry.
+          // If ledger rows exist, they remain authoritative and must reconcile.
+          if (existingPayments.length > 0 && Math.abs(verifiedLedgerNet - unverifiedPaid) > 0.01) {
             setEditLoadFailed(true);
-            setErrorMsg(`Invoice #${saleData.invoice_number || 'BILL'} has an unverified legacy payment of ₹${unverifiedPaid.toFixed(2)} without a payment ledger record. Explicit opening-balance reconciliation via reconcile_legacy_sale_payment is required before this bill can be updated.`);
-            setCurrentBillNo("BLOCKED");
-            setLoading(false);
-            return;
-          } else if (existingPayments.length > 0 && Math.abs(verifiedLedgerNet - unverifiedPaid) > 0.01) {
-            setEditLoadFailed(true);
-            setErrorMsg(`Invoice #${saleData.invoice_number || 'BILL'} has an inconsistent payment ledger (Header Amount Paid: ₹${unverifiedPaid.toFixed(2)}, Verified Ledger Net: ₹${verifiedLedgerNet.toFixed(2)}). Financial reconciliation is required before this bill can be updated.`);
+            setErrorMsg(`Invoice #${saleData.invoice_number || 'BILL'} has an inconsistent payment ledger (Header Amount Paid: Γé╣${unverifiedPaid.toFixed(2)}, Verified Ledger Net: Γé╣${verifiedLedgerNet.toFixed(2)}). Financial reconciliation is required before this bill can be updated.`);
             setCurrentBillNo("BLOCKED");
             setLoading(false);
             return;
           }
-          setEditingSale({ ...saleData, verified_amount_paid: verifiedLedgerNet });
+          setEditingSale({
+            ...saleData,
+            verified_amount_paid: existingPayments.length > 0 ? verifiedLedgerNet : unverifiedPaid,
+          });
           setLoading(false);
         }
       } else {
@@ -368,6 +376,46 @@ function BillingContent() {
     }
   };
 
+  const handleReconcileLegacyPayment = async () => {
+    if (!legacyPaymentToReconcile || reconcilingLegacyPayment) return;
+
+    const evidenceReference = legacyPaymentEvidence.trim();
+    if (!evidenceReference) {
+      setErrorMsg("Enter a reference explaining how this cash payment was verified.");
+      return;
+    }
+
+    setReconcilingLegacyPayment(true);
+    setErrorMsg("");
+    try {
+      const { data, error } = await supabase.rpc("reconcile_legacy_sale_payment", {
+        p_business_id: business?.id,
+        p_sale_id: legacyPaymentToReconcile.saleId,
+        p_verified_amount: legacyPaymentToReconcile.amount,
+        p_evidence_reference: evidenceReference,
+        p_notes: "Legacy cash payment confirmed as received; reconciled through the authenticated TWEB billing workflow.",
+        p_idempotency_key: crypto.randomUUID(),
+      });
+
+      if (error) throw new Error(error.message || "Payment reconciliation failed.");
+      if (data && typeof data === "object" && data.success === false) {
+        throw new Error(data.message || data.error || "Payment reconciliation was not accepted.");
+      }
+
+      const saleId = legacyPaymentToReconcile.saleId;
+      setLegacyPaymentToReconcile(null);
+      setLegacyPaymentEvidence("");
+      setSuccessMsg("Legacy cash payment reconciled. Reloading invoice...");
+      setLoading(true);
+      const nextRequestId = ++loadRequestIdRef.current;
+      await loadData(saleId, nextRequestId);
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Could not reconcile the legacy cash payment.");
+    } finally {
+      setReconcilingLegacyPayment(false);
+    }
+  };
+
   useEffect(() => {
     const currentRequestId = ++loadRequestIdRef.current;
 
@@ -384,6 +432,7 @@ function BillingContent() {
       setEditingSale(null);
       setEditInitialItems([]);
       setEditLoadFailed(false);
+      setLegacyPaymentToReconcile(null);
       setErrorMsg("");
       loadData(editSaleId, currentRequestId);
     } else {
@@ -687,20 +736,20 @@ function BillingContent() {
                   <td>${index + 1}</td>
                   <td>${i.product_name}</td>
                   <td class="right">${i.quantity}</td>
-                  <td class="right">₹${Number(i.price || i.selling_price || 0).toFixed(2)}</td>
-                  <td class="right">₹${Number(i.total || i.total_amount || 0).toFixed(2)}</td>
+                  <td class="right">Γé╣${Number(i.price || i.selling_price || 0).toFixed(2)}</td>
+                  <td class="right">Γé╣${Number(i.total || i.total_amount || 0).toFixed(2)}</td>
                 </tr>
               `).join("")}
             </tbody>
           </table>
           <div class="divider"></div>
-          <div class="flex"><span>Subtotal:</span> <span>₹${lastSaleReceipt.subtotal}</span></div>
-          ${Number(lastSaleReceipt.tax) > 0 ? `<div class="flex"><span>GST (${taxRate}%):</span> <span>₹${lastSaleReceipt.tax}</span></div>` : ""}
-          <div class="flex"><span>Discount:</span> <span>₹${lastSaleReceipt.discount}</span></div>
-          <div class="flex bold" style="font-size:14px;"><span>GRAND TOTAL:</span> <span>₹${lastSaleReceipt.grand_total}</span></div>
+          <div class="flex"><span>Subtotal:</span> <span>Γé╣${lastSaleReceipt.subtotal}</span></div>
+          ${Number(lastSaleReceipt.tax) > 0 ? `<div class="flex"><span>GST (${taxRate}%):</span> <span>Γé╣${lastSaleReceipt.tax}</span></div>` : ""}
+          <div class="flex"><span>Discount:</span> <span>Γé╣${lastSaleReceipt.discount}</span></div>
+          <div class="flex bold" style="font-size:14px;"><span>GRAND TOTAL:</span> <span>Γé╣${lastSaleReceipt.grand_total}</span></div>
           <div class="divider"></div>
-          <div class="flex"><span>Amount Paid:</span> <span>₹${lastSaleReceipt.amount_paid}</span></div>
-          <div class="flex"><span>Balance Due:</span> <span>₹${lastSaleReceipt.balance_due}</span></div>
+          <div class="flex"><span>Amount Paid:</span> <span>Γé╣${lastSaleReceipt.amount_paid}</span></div>
+          <div class="flex"><span>Balance Due:</span> <span>Γé╣${lastSaleReceipt.balance_due}</span></div>
           <div class="flex"><span>Payment Status:</span> <span class="bold">${lastSaleReceipt.payment_status}</span></div>
           <div class="divider"></div>
           <div class="center" style="margin-top:15px;">
@@ -746,7 +795,7 @@ function BillingContent() {
               )}
             </h1>
             <p className="text-[11px] font-semibold text-slate-500">
-              Bill No: <strong className="text-blue-600 font-mono text-xs">{currentBillNo}</strong> • Date: <strong className="text-slate-800">{new Date().toLocaleDateString()}</strong>
+              Bill No: <strong className="text-blue-600 font-mono text-xs">{currentBillNo}</strong> ΓÇó Date: <strong className="text-slate-800">{new Date().toLocaleDateString()}</strong>
             </p>
           </div>
         </div>
@@ -758,7 +807,7 @@ function BillingContent() {
               onClick={() => setBillingStep("CART_CHECKOUT")}
               className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-xl shadow-md transition cursor-pointer flex items-center gap-1.5 min-h-[38px]"
             >
-              <ShoppingCart className="w-4 h-4" /> View Cart ({cart.length} Items • ₹{grandTotal.toFixed(2)}) <ArrowRight className="w-4 h-4" />
+              <ShoppingCart className="w-4 h-4" /> View Cart ({cart.length} Items ΓÇó Γé╣{grandTotal.toFixed(2)}) <ArrowRight className="w-4 h-4" />
             </button>
           )}
 
@@ -947,7 +996,7 @@ function BillingContent() {
                       </div>
 
                       <div className="flex justify-between items-end pt-2 border-t border-slate-100">
-                        <span className="font-black text-blue-600 text-xs">₹{Number(p.selling_price || 0).toFixed(2)}</span>
+                        <span className="font-black text-blue-600 text-xs">Γé╣{Number(p.selling_price || 0).toFixed(2)}</span>
                         <div className={`w-7 h-7 rounded-xl flex items-center justify-center font-bold text-xs ${isOut ? "bg-slate-200 text-slate-400" : "bg-blue-600 text-white shadow-sm"}`}>
                           +
                         </div>
@@ -1001,7 +1050,7 @@ function BillingContent() {
                     <div key={item.product.id} className="py-3 flex items-center justify-between gap-3">
                       <div className="flex-1 min-w-0">
                         <h4 className="font-extrabold text-slate-900 text-xs truncate">{item.product.name}</h4>
-                        <p className="text-[11px] text-slate-400 font-medium">₹{price.toFixed(2)} / {item.product.unit || "pc"}</p>
+                        <p className="text-[11px] text-slate-400 font-medium">Γé╣{price.toFixed(2)} / {item.product.unit || "pc"}</p>
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -1023,7 +1072,7 @@ function BillingContent() {
                           </button>
                         </div>
 
-                        <span className="font-black text-slate-900 text-xs w-20 text-right">₹{lineTotal.toFixed(2)}</span>
+                        <span className="font-black text-slate-900 text-xs w-20 text-right">Γé╣{lineTotal.toFixed(2)}</span>
 
                         <button
                           type="button"
@@ -1047,16 +1096,16 @@ function BillingContent() {
             <div className="space-y-2.5 text-xs font-semibold text-slate-700">
               <div className="flex justify-between">
                 <span>Subtotal:</span>
-                <span className="font-bold text-slate-900">₹{subtotal.toFixed(2)}</span>
+                <span className="font-bold text-slate-900">Γé╣{subtotal.toFixed(2)}</span>
               </div>
               {gstEnabled && (
                 <div className="flex justify-between">
                   <span>GST ({taxRate}%):</span>
-                  <span className="font-bold text-slate-900">₹{taxAmount.toFixed(2)}</span>
+                  <span className="font-bold text-slate-900">Γé╣{taxAmount.toFixed(2)}</span>
                 </div>
               )}
               <div className="flex justify-between items-center">
-                <span>Discount (₹):</span>
+                <span>Discount (Γé╣):</span>
                 <input
                   type="number"
                   min="0"
@@ -1068,7 +1117,7 @@ function BillingContent() {
               </div>
               <div className="border-t pt-2 flex justify-between text-sm font-black text-slate-900">
                 <span>Grand Total:</span>
-                <span className="text-blue-600">₹{grandTotal.toFixed(2)}</span>
+                <span className="text-blue-600">Γé╣{grandTotal.toFixed(2)}</span>
               </div>
             </div>
 
@@ -1088,7 +1137,7 @@ function BillingContent() {
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Amount Paid (₹)</label>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Amount Paid (Γé╣)</label>
                 <input
                   type="number"
                   min="0"
@@ -1102,7 +1151,7 @@ function BillingContent() {
 
               <div className="p-3 bg-slate-50 rounded-2xl flex justify-between items-center text-xs font-extrabold">
                 <span className="text-slate-500">Balance Due:</span>
-                <span className={balanceDue > 0 ? "text-rose-600" : "text-emerald-600"}>₹{balanceDue.toFixed(2)}</span>
+                <span className={balanceDue > 0 ? "text-rose-600" : "text-emerald-600"}>Γé╣{balanceDue.toFixed(2)}</span>
               </div>
             </div>
 
@@ -1112,7 +1161,7 @@ function BillingContent() {
               onClick={handleCheckout}
               className="w-full py-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-black rounded-2xl shadow-lg cursor-pointer flex items-center justify-center gap-2 text-sm min-h-[48px]"
             >
-              {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <><CheckCircle2 className="w-5 h-5" /> Complete Sale (₹{grandTotal.toFixed(2)})</>}
+              {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <><CheckCircle2 className="w-5 h-5" /> Complete Sale (Γé╣{grandTotal.toFixed(2)})</>}
             </button>
           </div>
         </div>
@@ -1149,6 +1198,53 @@ function BillingContent() {
           <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto" />
           <h3 className="text-sm font-black text-slate-900">Loading Existing Bill...</h3>
           <p className="text-xs text-slate-500 font-semibold">Fetching invoice details and bill items securely.</p>
+        </div>
+      ) : editSaleId && legacyPaymentToReconcile && business ? (
+        <div className="max-w-xl mx-auto bg-white p-6 sm:p-8 rounded-3xl border border-amber-200 shadow-sm space-y-4">
+          <div className="w-12 h-12 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <h3 className="text-base font-black text-slate-900">Verify legacy cash payment</h3>
+          <p className="text-sm text-slate-700">
+            Invoice <strong>{legacyPaymentToReconcile.invoiceNumber}</strong> has ₹{legacyPaymentToReconcile.amount.toFixed(2)} recorded as paid in the sales header, but no matching payment-ledger entry exists.
+          </p>
+          <p className="text-xs text-slate-600">
+            You previously confirmed that this amount was actually received in cash. Reconciliation will create the missing opening-balance payment record. It does not collect money again or change the invoice total.
+          </p>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1" htmlFor="legacy-payment-evidence">
+              Evidence / reference note *
+            </label>
+            <textarea
+              id="legacy-payment-evidence"
+              value={legacyPaymentEvidence}
+              onChange={(e) => setLegacyPaymentEvidence(e.target.value)}
+              rows={3}
+              maxLength={500}
+              placeholder="Example: Cash received at the counter; verified against the original bill / cash record."
+              className="w-full rounded-xl border border-slate-300 bg-slate-50 p-3 text-sm outline-none focus:border-blue-600"
+              disabled={reconcilingLegacyPayment}
+            />
+          </div>
+          {errorMsg && <p className="text-xs font-semibold text-rose-700">{errorMsg}</p>}
+          <div className="flex flex-col sm:flex-row gap-2">
+            <button
+              type="button"
+              onClick={() => router.push("/dashboard/sales")}
+              disabled={reconcilingLegacyPayment}
+              className="flex-1 rounded-xl bg-slate-100 px-4 py-3 text-xs font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleReconcileLegacyPayment}
+              disabled={reconcilingLegacyPayment || !legacyPaymentEvidence.trim()}
+              className="flex-1 rounded-xl bg-amber-600 px-4 py-3 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-60"
+            >
+              {reconcilingLegacyPayment ? "Reconciling..." : "Confirm cash received & reconcile"}
+            </button>
+          </div>
         </div>
       ) : editSaleId && (editLoadFailed || !business) ? (
         /* State 2: Edit Invoice Load Failure / Authorization Mismatch State */
@@ -1283,9 +1379,9 @@ function BillingContent() {
 
             <div className="p-4 bg-slate-50 rounded-2xl text-left space-y-1.5 font-semibold text-slate-700">
               <div className="flex justify-between"><span>Customer:</span> <span className="font-bold text-slate-900">{lastSaleReceipt.customer_name}</span></div>
-              <div className="flex justify-between"><span>Total Amount:</span> <span className="font-extrabold text-blue-600">₹{lastSaleReceipt.grand_total}</span></div>
-              <div className="flex justify-between"><span>Amount Paid:</span> <span className="font-bold text-emerald-600">₹{lastSaleReceipt.amount_paid}</span></div>
-              <div className="flex justify-between"><span>Balance Due:</span> <span className="font-bold text-rose-600">₹{lastSaleReceipt.balance_due}</span></div>
+              <div className="flex justify-between"><span>Total Amount:</span> <span className="font-extrabold text-blue-600">Γé╣{lastSaleReceipt.grand_total}</span></div>
+              <div className="flex justify-between"><span>Amount Paid:</span> <span className="font-bold text-emerald-600">Γé╣{lastSaleReceipt.amount_paid}</span></div>
+              <div className="flex justify-between"><span>Balance Due:</span> <span className="font-bold text-rose-600">Γé╣{lastSaleReceipt.balance_due}</span></div>
             </div>
 
             <div className="flex gap-3 pt-2">
