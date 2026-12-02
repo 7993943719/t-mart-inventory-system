@@ -929,16 +929,41 @@ export default function SalesPage() {
                       <div className="space-y-2">
                         {billPayments.map((entry) => {
                           const kind = String(entry.payment_type || "payment").toLowerCase();
-                          const isRefund = kind === "refund";
+                          let label = "Payment";
+                          let colorClass = "text-emerald-600";
+                          let sign = "+";
+                          let showMethod = true;
+
+                          if (kind === "refund") {
+                            label = "Actual Refund";
+                            colorClass = "text-rose-600";
+                            sign = "−";
+                          } else if (kind === "correction") {
+                            label = "Paid Amount Correction";
+                            colorClass = "text-rose-600";
+                            sign = "−";
+                          } else if (kind === "opening_balance") {
+                            label = "Opening Balance (Audit)";
+                            colorClass = "text-blue-600";
+                            sign = "+";
+                            showMethod = false;
+                          } else {
+                            label = "Payment";
+                            colorClass = "text-emerald-600";
+                            sign = "+";
+                          }
+
                           return (
                             <div key={entry.id} className="flex justify-between gap-3 text-[11px] border-b border-slate-100 pb-2 last:border-0">
                               <div>
-                                <p className="font-bold text-slate-800">{isRefund ? "Refund" : "Payment"} · {entry.payment_method || "OTHER"}</p>
+                                <p className="font-bold text-slate-800">
+                                  {label}{showMethod && entry.payment_method ? ` · ${entry.payment_method}` : ""}
+                                </p>
                                 <p className="text-slate-400">{new Date(entry.created_at).toLocaleString()}</p>
                                 {entry.notes && <p className="text-slate-500">{entry.notes}</p>}
                               </div>
-                              <span className={`font-black whitespace-nowrap ${isRefund ? "text-rose-600" : "text-emerald-600"}`}>
-                                {isRefund ? "−" : "+"}₹{Number(entry.amount || 0).toFixed(2)}
+                              <span className={`font-black whitespace-nowrap ${colorClass}`}>
+                                {sign}₹{Number(entry.amount || 0).toFixed(2)}
                               </span>
                             </div>
                           );
