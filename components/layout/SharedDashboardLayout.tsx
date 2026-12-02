@@ -1,3 +1,4 @@
+
 "use client";
 
 import React, { useState } from "react";
@@ -31,7 +32,7 @@ interface Props {
 export function SharedDashboardLayout({
   businessName = "TWEB",
   userName = "Admin",
-  role = "OWNER",
+  role = "",
   isOwner: isOwnerProp = false,
   pageTitle = "Dashboard",
   onAddProduct,
@@ -46,8 +47,12 @@ export function SharedDashboardLayout({
     router.push(path);
   };
 
-  const normalizedRole = (role || "").toUpperCase();
-  const isOwnerOrAdmin = normalizedRole === "OWNER" || normalizedRole === "ADMIN" || normalizedRole === "SECOND_ADMIN";
+  // Only explicitly identified Owner/Admin roles receive Katha menu access.
+  const normalizedRole = (role || "").trim().toUpperCase();
+
+  const isOwnerOrAdmin =
+    isOwnerProp === true ||
+    ["OWNER", "ADMIN", "SECOND_ADMIN"].includes(normalizedRole);
 
   const navItems = [
     { label: "Home", icon: Home, path: "/dashboard" },
@@ -56,7 +61,9 @@ export function SharedDashboardLayout({
     { label: "Bills", icon: ShoppingCart, path: "/dashboard/sales" },
     { label: "Customers", icon: UserCheck, path: "/dashboard/customers" },
     { label: "Vendors", icon: Truck, path: "/dashboard/purchases" },
-    ...(isOwnerOrAdmin ? [{ label: "KATHA Ledger", icon: Building, path: "/dashboard/balnora" }] : []),
+    ...(isOwnerOrAdmin
+      ? [{ label: "KATHA Ledger", icon: Building, path: "/dashboard/balnora" }]
+      : []),
     { label: "Stock", icon: Boxes, path: "/dashboard/stock" },
     { label: "Expiry", icon: CalendarClock, path: "/dashboard/expiry" },
     { label: "Staff", icon: Users, path: "/dashboard/staff" },
@@ -73,7 +80,10 @@ export function SharedDashboardLayout({
       )}
 
       {/* SIDEBAR */}
-      <aside className={`sidebar ${mobileMenuOpen ? "mobile-open" : ""}`} style={{ zIndex: 50 }}>
+      <aside
+        className={`sidebar ${mobileMenuOpen ? "mobile-open" : ""}`}
+        style={{ zIndex: 50 }}
+      >
         <div style={styles.logoArea}>
           <div style={styles.logo}>
             <Store className="w-5 h-5 text-white" />
@@ -92,6 +102,7 @@ export function SharedDashboardLayout({
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = pathname === item.path;
+
             return (
               <button
                 key={item.label}
@@ -102,7 +113,13 @@ export function SharedDashboardLayout({
                   ...(isActive ? styles.activeButton : {}),
                 }}
               >
-                <Icon style={{ width: "18px", height: "18px", flexShrink: 0 }} />
+                <Icon
+                  style={{
+                    width: "18px",
+                    height: "18px",
+                    flexShrink: 0,
+                  }}
+                />
                 <span>{item.label}</span>
               </button>
             );
@@ -110,8 +127,14 @@ export function SharedDashboardLayout({
         </nav>
 
         <div style={styles.sidebarBottom}>
-          <div style={{ padding: "0 12px 12px 12px", fontSize: "11px", color: "#64748b" }}>
-            <strong style={{ color: "#334155" }}>{userName}</strong> ({role})
+          <div
+            style={{
+              padding: "0 12px 12px 12px",
+              fontSize: "11px",
+              color: "#64748b",
+            }}
+          >
+            <strong style={{ color: "#334155" }}>{userName}</strong> ({role || "Unknown"})
           </div>
 
           {/* Invite & Share App Link */}
@@ -120,7 +143,13 @@ export function SharedDashboardLayout({
             onClick={() => go("/dashboard/more")}
             style={styles.shareAppButton}
           >
-            <Share2 style={{ width: "18px", height: "18px", flexShrink: 0 }} />
+            <Share2
+              style={{
+                width: "18px",
+                height: "18px",
+                flexShrink: 0,
+              }}
+            />
             <span>Invite & Share App</span>
           </button>
 
@@ -137,7 +166,13 @@ export function SharedDashboardLayout({
       <main className="main-area">
         {/* TOP HEADER */}
         <header className="top-header">
-          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "12px",
+            }}
+          >
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
@@ -152,6 +187,7 @@ export function SharedDashboardLayout({
             >
               ☰
             </button>
+
             <div>
               <div style={styles.pageTitle}>{pageTitle}</div>
               <div style={styles.pageSubtitle}>
@@ -161,10 +197,16 @@ export function SharedDashboardLayout({
           </div>
 
           <div style={styles.headerRight}>
-            <button type="button" style={styles.profileButton} onClick={() => go("/dashboard/settings")}>
-              <div style={styles.avatar}>{(userName || "A").charAt(0).toUpperCase()}</div>
+            <button
+              type="button"
+              style={styles.profileButton}
+              onClick={() => go("/dashboard/settings")}
+            >
+              <div style={styles.avatar}>
+                {(userName || "A").charAt(0).toUpperCase()}
+              </div>
               <div style={styles.profileText}>
-                <strong>{role}</strong>
+                <strong>{role || "Unknown"}</strong>
                 <span>{businessName}</span>
               </div>
             </button>
@@ -172,9 +214,7 @@ export function SharedDashboardLayout({
         </header>
 
         {/* PAGE CONTENT */}
-        <section className="page-content">
-          {children}
-        </section>
+        <section className="page-content">{children}</section>
       </main>
     </div>
   );
