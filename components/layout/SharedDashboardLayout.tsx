@@ -46,6 +46,9 @@ export function SharedDashboardLayout({
     router.push(path);
   };
 
+  const normalizedRole = (role || "").toUpperCase();
+  const isOwnerOrAdmin = normalizedRole === "OWNER" || normalizedRole === "ADMIN" || normalizedRole === "SECOND_ADMIN";
+
   const navItems = [
     { label: "Home", icon: Home, path: "/dashboard" },
     { label: "Products", icon: Package, path: "/dashboard/products" },
@@ -53,7 +56,7 @@ export function SharedDashboardLayout({
     { label: "Bills", icon: ShoppingCart, path: "/dashboard/sales" },
     { label: "Customers", icon: UserCheck, path: "/dashboard/customers" },
     { label: "Vendors", icon: Truck, path: "/dashboard/purchases" },
-    { label: "KATHA Ledger", icon: Building, path: "/dashboard/balnora" },
+    ...(isOwnerOrAdmin ? [{ label: "KATHA Ledger", icon: Building, path: "/dashboard/balnora" }] : []),
     { label: "Stock", icon: Boxes, path: "/dashboard/stock" },
     { label: "Expiry", icon: CalendarClock, path: "/dashboard/expiry" },
     { label: "Staff", icon: Users, path: "/dashboard/staff" },
