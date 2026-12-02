@@ -49,16 +49,7 @@ export default function BalnoraLedgerPage() {
         const userRole = (primary.role || "STAFF").toUpperCase();
         setRole(userRole);
 
-        let authorized = userRole === "OWNER" || userRole === "ADMIN";
-        if (!authorized) {
-          const { data: accessRow } = await supabase
-            .from("balnora_staff_access")
-            .select("id")
-            .eq("business_id", bizId)
-            .eq("user_id", user.id)
-            .single();
-          if (accessRow) authorized = true;
-        }
+        let authorized = userRole === "OWNER" || userRole === "ADMIN" || userRole === "SECOND_ADMIN";
 
         setHasAccess(authorized);
         if (!authorized) {
