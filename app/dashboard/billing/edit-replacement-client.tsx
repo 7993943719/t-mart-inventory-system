@@ -53,6 +53,7 @@ export default function EditReplacementClient({
   const [paidAmount, setPaidAmount] = useState<number>(initialAmountPaid);
   const [settlementType, setSettlementType] = useState<string>("none");
   const [settlementNotes, setSettlementNotes] = useState<string>("");
+  const [confirmLegacyOpeningPayment, setConfirmLegacyOpeningPayment] = useState(false);
 
   // Search Catalog (Add More)
   const [searchQuery, setSearchQuery] = useState("");
@@ -92,6 +93,7 @@ export default function EditReplacementClient({
       setPaidAmount(initialAmountPaid);
       setSettlementType("none");
       setSettlementNotes("");
+      setConfirmLegacyOpeningPayment(false);
       setErrorMsg(null);
       setSuccessMsg(null);
       idempotencyKeyRef.current = crypto.randomUUID();
@@ -278,14 +280,22 @@ export default function EditReplacementClient({
       if (paidAmount > estimatedGrandTotal + 0.009) {
         throw new Error("Paid Amount cannot exceed the edited invoice total.");
       }
-      if (paidAmount < initialAmountPaid - 0.009 && settlementType !== "refund") {
-        throw new Error("Select Refund when reducing the paid amount.");
+      if (paidAmount < initialAmountPaid - 0.009 && !["refund", "correction"].includes(settlementType)) {
+        throw new Error("Choose Actual Refund or Paid Amount Correction when reducing the paid amount.");
       }
-      if (settlementType === "refund" && paidAmount >= initialAmountPaid - 0.009) {
-        throw new Error("Refund settlement must reduce the paid amount.");
+      if (["refund", "correction"].includes(settlementType) && paidAmount >= initialAmountPaid - 0.009) {
+        throw new Error("Refund or correction must reduce the paid amount.");
       }
-      if (settlementType === "refund" && !settlementNotes.trim()) {
-        throw new Error("Enter a reason for the payment refund adjustment.");
+      if (Math.abs(paidAmount - initialAmountPaid) > 0.009 && !confirmLegacyOpeningPayment) {
+        throw new Error("Confirm the previous paid amount before changing payment on an older bill.");
+      }
+      if (confirmLegacyOpeningPayment && !settlementNotes.trim()) {
+        throw new Error("Enter an audit note for confirming the previous paid amount.");
+      }
+      if (["refund", "correction"].includes(settlementType) && !settlementNotes.trim()) {
+        throw new Error(settlementType === "refund"
+          ? "Enter a reason for the actual payment refund."
+          : "Enter an audit reason for correcting the previous paid amount.");
       }
       if (items.length === 0) {
         throw new Error("Invoice must contain at least one item.");
@@ -323,6 +333,7 @@ export default function EditReplacementClient({
         p_settlement_type: settlementType,
         p_settlement_notes: settlementNotes.trim() || null,
         p_idempotency_key: idempotencyKeyRef.current,
+        p_confirm_legacy_opening_payment: confirmLegacyOpeningPayment,
       });
 
       if (rpcRes.error) throw new Error(rpcRes.error.message || "Database RPC execution failed.");
@@ -586,20 +597,25 @@ export default function EditReplacementClient({
             className="w-40 px-2 py-1 border rounded bg-white disabled:bg-gray-100"
           >
             <option value="none">None (Standard)</option>
-            <option value="refund">Refund</option>
-            
+            <option value="refund">Actual Refund (money returned)</option>
+            <option value="correction">Paid Amount Correction (no money returned)</option>
+
           </select>
         </div>
 
         {settlementType !== "none" && (
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Settlement Notes</label>
+            <label className="block text-xs font-semibold text-gray-700 mb-1">
+              {settlementType === "refund" ? "Refund Notes" : "Correction Audit Note"}
+            </label>
             <input
               type="text"
               disabled={submitting}
               value={settlementNotes}
               onChange={(e) => setSettlementNotes(e.target.value)}
-              placeholder="Reason for settlement..."
+              placeholder={settlementType === "refund"
+                ? "Explain when/how the money was returned..."
+                : "Explain why the previous paid amount was incorrect..."}
               className="w-full px-2 py-1 border rounded text-xs bg-white"
             />
           </div>
@@ -631,6 +647,29 @@ export default function EditReplacementClient({
             className="w-28 px-2 py-1 border rounded text-right bg-white disabled:bg-gray-100"
           />
         </div>
+
+        {Math.abs(paidAmount - initialAmountPaid) > 0.009 && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2">
+            <label className="flex items-start gap-2 text-xs font-semibold text-amber-900">
+              <input
+                type="checkbox"
+                disabled={submitting}
+                checked={confirmLegacyOpeningPayment}
+                onChange={(e) => setConfirmLegacyOpeningPayment(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>I confirm this payment adjustment is authorized. For a legacy bill without payment history, TWEB may first record the existing invoice amount as an opening balance. A Paid Amount Correction changes the accounting record only; it does not mean money was returned or newly received.</span>
+            </label>
+            <input
+              type="text"
+              disabled={submitting}
+              value={settlementNotes}
+              onChange={(e) => setSettlementNotes(e.target.value)}
+              placeholder="Required audit note / reason for payment change"
+              className="w-full px-2 py-2 border rounded text-xs bg-white"
+            />
+          </div>
+        )}
 
         <div className="flex justify-between items-center text-sm text-gray-600">
           <span>Paid Amount (₹):</span>

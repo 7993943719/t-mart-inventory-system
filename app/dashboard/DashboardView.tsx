@@ -29,6 +29,7 @@ interface Props {
   businessName: string;
   userName: string;
   role: string;
+  isOwner?: boolean;
 }
 
 export default function DashboardView({
@@ -36,6 +37,7 @@ export default function DashboardView({
   businessName,
   userName,
   role,
+  isOwner = false,
 }: Props) {
   const router = useRouter();
   const [supabase] = useState(() => createClient());
@@ -293,6 +295,7 @@ export default function DashboardView({
       businessName={businessName}
       userName={userName}
       role={role}
+      isOwner={isOwner}
       pageTitle="Home"
     >
       {isDemoMode && (

@@ -176,9 +176,17 @@ export async function updateStaffPermissions(input: {
   // Enforce staff module permission
   await enforceModulePermission(supabase, user.id, businessId, "staff");
 
-  // Prevent modifying owner permissions
-  if ((targetMember.role || "").toLowerCase() === "owner") {
-    throw new Error("Cannot modify permissions of the business Owner.");
+  // Check if target member is the business owner strictly via businesses.owner_id
+  const { data: biz } = await supabase
+    .from("businesses")
+    .select("owner_id")
+    .eq("id", businessId)
+    .maybeSingle();
+
+  const isOwnerTarget = Boolean(biz && biz.owner_id === targetMember.user_id);
+
+  if (isOwnerTarget) {
+    throw new Error("Cannot modify permissions of the business Owner. Owners automatically have full access to all modules.");
   }
 
   // Validate module names against explicit allowlist

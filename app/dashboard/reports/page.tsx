@@ -43,6 +43,7 @@ export default function ReportsPage() {
 
   // Data State
   const [sales, setSales] = useState<any[]>([]);
+  const [secureProfitMap, setSecureProfitMap] = useState<Map<string, any>>(new Map());
   const [allSaleItems, setAllSaleItems] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
   const [expenses, setExpenses] = useState<any[]>([]);
@@ -118,7 +119,7 @@ export default function ReportsPage() {
 
       const isOwner = userRole === "OWNER" || currentBiz?.owner_id === user.id;
       const isAdminOrOwner = isOwner || ["ADMIN", "OWNER/ADMIN"].includes(userRole.toUpperCase());
-      const canView = isOwner || isAdminOrOwner || (Array.isArray(memberPerms) && (memberPerms.includes("financials") || memberPerms.includes("cost_view")));
+      const canView = isAdminOrOwner; // Owner or Admin only!
 
       setBusiness(currentBiz);
       setRole(isOwner ? "OWNER" : userRole);
@@ -164,18 +165,15 @@ export default function ReportsPage() {
     try {
       const { data: { user } } = await supabase.auth.getUser();
 
-      // 1. Fetch Products
-      const { data: prodsData, error: prodErr } = await supabase
-        .from("products")
-        .select("*")
-        .order("name", { ascending: true });
-
-      if (prodErr) console.error("Products query error:", prodErr);
-
-      const filteredProds = (prodsData || []).filter((p) => {
-        if (!bizId) return true;
-        return p.business_id === bizId || p.tenant_id === bizId;
+      // 1. Fetch Products via get_business_products RPC (Do not query products directly for purchase prices)
+      let filteredProds: any[] = [];
+      const { data: rpcProds, error: rpcProdErr } = await supabase.rpc("get_business_products", {
+        p_business_id: bizId,
       });
+
+      if (!rpcProdErr && Array.isArray(rpcProds)) {
+        filteredProds = rpcProds;
+      }
       setProducts(filteredProds);
 
       // 2. Compute Date Range
@@ -218,7 +216,7 @@ export default function ReportsPage() {
 
       const filteredSalesList = (salesData || []).filter((s) => {
         if (!bizId) return true;
-        return s.business_id === bizId || s.tenant_id === bizId || s.user_id === user?.id;
+        return s.business_id === bizId || s.user_id === user?.id;
       });
 
       setSales(filteredSalesList);
@@ -241,6 +239,24 @@ export default function ReportsPage() {
         setAllSaleItems([]);
       }
 
+      // 4b. Fetch Secure Bill Profit Report via RPC (Enforces database-level RLS & column security)
+      const profitMap = new Map<string, any>();
+      try {
+        const { data: rpcProfit, error: rpcErr } = await supabase.rpc("get_secure_bill_profit_report", {
+          p_business_id: bizId,
+          p_from_date: startIso,
+          p_to_date: endIso,
+        });
+        if (!rpcErr && Array.isArray(rpcProfit)) {
+          rpcProfit.forEach((p: any) => {
+            profitMap.set(p.sale_id, p);
+          });
+        }
+      } catch (rpcEx) {
+        console.warn("Secure profit RPC not available or unauthorized:", rpcEx);
+      }
+      setSecureProfitMap(profitMap);
+
       // 5. Fetch Expenses
       const startDateOnly = startDate.toISOString().split("T")[0];
       const endDateOnly = endDate.toISOString().split("T")[0];
@@ -255,7 +271,7 @@ export default function ReportsPage() {
         if (!expErr && expensesData) {
           const filteredExpList = (expensesData || []).filter((e) => {
             if (!bizId) return true;
-            return e.business_id === bizId || e.tenant_id === bizId || e.user_id === user?.id;
+            return e.business_id === bizId || e.user_id === user?.id;
           });
           setExpenses(filteredExpList);
         } else {
@@ -286,23 +302,36 @@ export default function ReportsPage() {
     fetchReportData(businessId, "custom", customStartDate, customEndDate);
   };
 
-  // Robust Product Lookup Helper prioritizing sale-time cost_price_at_sale
+  // Robust Product Lookup Helper implementing VERIFIED_SALE_COST, ESTIMATED_CURRENT_PRODUCT_COST, COST_MISSING
   const getProductInfo = (item: any) => {
     let prod = products.find((p) => p.id === item.product_id);
     if (!prod && item.product_name) {
       prod = products.find((p) => p.name?.toLowerCase().trim() === item.product_name?.toLowerCase().trim());
     }
+
     const rawCostAtSale = item.cost_price_at_sale;
     const hasSaleCost = rawCostAtSale !== undefined && rawCostAtSale !== null && !isNaN(Number(rawCostAtSale)) && Number(rawCostAtSale) >= 0;
 
-    const purchasePrice = hasSaleCost ? Number(rawCostAtSale) : 0;
+    let costSource = "COST_MISSING";
+    let purchasePrice = 0;
+
+    if (hasSaleCost) {
+      costSource = "VERIFIED_SALE_COST";
+      purchasePrice = Number(rawCostAtSale);
+    } else if (prod && prod.purchase_price !== undefined && prod.purchase_price !== null && !isNaN(Number(prod.purchase_price)) && Number(prod.purchase_price) >= 0) {
+      costSource = "ESTIMATED_CURRENT_PRODUCT_COST";
+      purchasePrice = Number(prod.purchase_price);
+    }
+
     const sellingPrice = Number(item.selling_price || item.price || prod?.selling_price || 0);
 
     return {
       product: prod,
       purchasePrice,
       sellingPrice,
-      hasCost: hasSaleCost,
+      costSource,
+      hasCost: costSource !== "COST_MISSING",
+      isEstimated: costSource === "ESTIMATED_CURRENT_PRODUCT_COST",
     };
   };
 
@@ -325,22 +354,35 @@ export default function ReportsPage() {
   // Calculate Bill Profit Metrics for each Sale
   const enrichedSales = sales.map((s) => {
     const items = itemsBySaleId.get(s.id) || [];
-    let billPurchaseCost = 0;
+    let billVerifiedPurchaseCost = 0;
+    let billEstimatedPurchaseCost = 0;
     let billSaleTotal = 0;
-    let hasAllCosts = true;
+    let hasMissingCost = items.length === 0;
+    let hasEstimatedCost = false;
+    let hasVerifiedCost = false;
+
+    const sub = Number(s.subtotal || 0);
+    const disc = Number(s.discount || 0);
+    const discountRatio = sub > 0 ? Math.max(0, 1 - (disc / sub)) : 1;
 
     const enrichedItems = items.map((i) => {
       const info = getProductInfo(i);
       const qty = Number(i.quantity || 1);
       const itemPurchaseCost = info.purchasePrice * qty;
-      const itemSaleValue = info.sellingPrice * qty;
-      const itemProfit = itemSaleValue - itemPurchaseCost;
+      const rawItemSaleValue = info.sellingPrice * qty;
+      const itemSaleValue = rawItemSaleValue * discountRatio;
+      const itemProfit = info.costSource === "COST_MISSING" ? 0 : itemSaleValue - itemPurchaseCost;
 
-      if (!info.hasCost) {
-        hasAllCosts = false;
+      if (info.costSource === "VERIFIED_SALE_COST") {
+        billVerifiedPurchaseCost += itemPurchaseCost;
+        hasVerifiedCost = true;
+      } else if (info.costSource === "ESTIMATED_CURRENT_PRODUCT_COST") {
+        billEstimatedPurchaseCost += itemPurchaseCost;
+        hasEstimatedCost = true;
+      } else {
+        hasMissingCost = true;
       }
 
-      billPurchaseCost += itemPurchaseCost;
       billSaleTotal += itemSaleValue;
 
       return {
@@ -352,13 +394,45 @@ export default function ReportsPage() {
         purchaseTotal: itemPurchaseCost,
         saleTotal: itemSaleValue,
         itemProfit,
+        costSource: info.costSource,
+        isEstimated: info.isEstimated,
         hasCost: info.hasCost,
       };
     });
 
-    const finalSaleTotal = billSaleTotal > 0 ? billSaleTotal : Number(s.total_amount ?? s.total ?? 0);
-    const billProfit = finalSaleTotal - billPurchaseCost;
-    const billMargin = finalSaleTotal > 0 ? (billProfit / finalSaleTotal) * 100 : 0;
+    const finalSaleTotal = Number(s.total_amount ?? billSaleTotal);
+
+    let billClassification = "VERIFIED";
+    let billPurchaseCost = 0;
+    let billProfit = 0;
+    let billMargin = 0;
+
+    const secureInfo = secureProfitMap.get(s.id);
+    const isValidNum = (n: any) => n !== null && n !== undefined && typeof n === 'number' && !isNaN(n) && isFinite(n);
+    const rpcVerified = secureInfo && secureInfo.cost_status === 'VERIFIED' && isValidNum(secureInfo.cogs) && isValidNum(secureInfo.net_sales) && isValidNum(secureInfo.gross_profit) && isValidNum(secureInfo.profit_margin);
+
+    if (hasMissingCost) {
+      billClassification = "INCOMPLETE";
+      billPurchaseCost = 0;
+      billProfit = 0;
+      billMargin = 0;
+    } else if (rpcVerified) {
+      billClassification = "VERIFIED";
+      billPurchaseCost = Number(secureInfo.cogs);
+      const netS = Number(secureInfo.net_sales);
+      billProfit = Number(secureInfo.gross_profit);
+      billMargin = Number(secureInfo.profit_margin);
+    } else if (hasEstimatedCost || !hasVerifiedCost) {
+      billClassification = "ESTIMATED";
+      billPurchaseCost = billVerifiedPurchaseCost + billEstimatedPurchaseCost;
+      billProfit = finalSaleTotal - billPurchaseCost;
+      billMargin = finalSaleTotal > 0 ? (billProfit / finalSaleTotal) * 100 : 0;
+    } else {
+      billClassification = "VERIFIED";
+      billPurchaseCost = billVerifiedPurchaseCost;
+      billProfit = finalSaleTotal - billPurchaseCost;
+      billMargin = finalSaleTotal > 0 ? (billProfit / finalSaleTotal) * 100 : 0;
+    }
 
     return {
       ...s,
@@ -367,17 +441,32 @@ export default function ReportsPage() {
       billSaleTotal: finalSaleTotal,
       billProfit,
       billMargin,
-      hasAllCosts,
+      billClassification,
+      hasAllCosts: !hasMissingCost,
+      isBillEstimated: billClassification === "ESTIMATED",
+      isIncomplete: billClassification === "INCOMPLETE",
     };
   });
 
   const totalSalesAllBills = enrichedSales.reduce((sum, s) => sum + s.billSaleTotal, 0);
-  const totalPurchaseAllBills = enrichedSales.reduce((sum, s) => sum + s.billPurchaseCost, 0);
-  const totalProfitAllBills = enrichedSales.reduce((sum, s) => sum + s.billProfit, 0);
+  const verifiedBills = enrichedSales.filter((s) => s.billClassification === "VERIFIED");
+  const estimatedBills = enrichedSales.filter((s) => s.billClassification === "ESTIMATED");
+  const incompleteBills = enrichedSales.filter((s) => s.billClassification === "INCOMPLETE");
+
+  const verifiedPurchaseTotal = verifiedBills.reduce((sum, s) => sum + s.billPurchaseCost, 0);
+  const verifiedProfitTotal = verifiedBills.reduce((sum, s) => sum + s.billProfit, 0);
+
+  const estimatedPurchaseTotal = estimatedBills.reduce((sum, s) => sum + s.billPurchaseCost, 0);
+  const estimatedProfitTotal = estimatedBills.reduce((sum, s) => sum + s.billProfit, 0);
+
+  const totalPurchaseAllBills = verifiedPurchaseTotal + estimatedPurchaseTotal;
+  const totalProfitAllBills = verifiedProfitTotal + estimatedProfitTotal;
 
   const totalOperatingExpenses = expenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
+  const verifiedNetProfit = verifiedProfitTotal - totalOperatingExpenses;
+  const estimatedNetProfit = estimatedProfitTotal;
+  const totalCostUnavailableCount = incompleteBills.length;
   const netProfitAllBills = totalProfitAllBills - totalOperatingExpenses;
-  const totalCostUnavailableCount = enrichedSales.filter((s) => !s.hasAllCosts).length;
 
   // View Bill Details Modal
   const handleViewBillDetails = async (sale: any) => {
@@ -949,31 +1038,31 @@ export default function ReportsPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <div className="bg-blue-50/50 border border-blue-200 p-5 rounded-3xl shadow-xs space-y-1">
               <p className="text-[11px] font-extrabold text-blue-700 uppercase tracking-wider">Total Sales</p>
-              <h3 className="text-2xl font-black text-blue-900">₹{totalSalesAllBills.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
+              <h3 className="text-2xl font-black text-blue-900">₹{(totalSalesAllBills ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
               <p className="text-[10px] text-blue-600 font-medium">{enrichedSales.length} bills in period</p>
             </div>
 
             <div className="bg-orange-50/50 border border-orange-200 p-5 rounded-3xl shadow-xs space-y-1">
               <p className="text-[11px] font-extrabold text-orange-700 uppercase tracking-wider">Purchase Cost (COGS)</p>
-              <h3 className="text-2xl font-black text-orange-900">₹{totalPurchaseAllBills.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
+              <h3 className="text-2xl font-black text-orange-900">₹{(totalPurchaseAllBills ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
               <p className="text-[10px] text-orange-600 font-medium">Cost of goods sold</p>
             </div>
 
             <div className="bg-emerald-50/50 border border-emerald-200 p-5 rounded-3xl shadow-xs space-y-1">
               <p className="text-[11px] font-extrabold text-emerald-700 uppercase tracking-wider">Gross Profit</p>
-              <h3 className="text-2xl font-black text-emerald-900">₹{totalProfitAllBills.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
+              <h3 className="text-2xl font-black text-emerald-900">₹{(totalProfitAllBills ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
               <p className="text-[10px] text-emerald-600 font-medium">Sales − COGS</p>
             </div>
 
             <div className="bg-rose-50/50 border border-rose-200 p-5 rounded-3xl shadow-xs space-y-1">
               <p className="text-[11px] font-extrabold text-rose-700 uppercase tracking-wider">Operating Expenses</p>
-              <h3 className="text-2xl font-black text-rose-900">₹{totalOperatingExpenses.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
+              <h3 className="text-2xl font-black text-rose-900">₹{(totalOperatingExpenses ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
               <p className="text-[10px] text-rose-600 font-medium">{expenses.length} expense entry(ies)</p>
             </div>
 
             <div className="bg-indigo-50/50 border border-indigo-200 p-5 rounded-3xl shadow-xs space-y-1">
               <p className="text-[11px] font-extrabold text-indigo-700 uppercase tracking-wider">Net Profit</p>
-              <h3 className="text-2xl font-black text-indigo-900">₹{netProfitAllBills.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
+              <h3 className="text-2xl font-black text-indigo-900">₹{(netProfitAllBills ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</h3>
               <p className="text-[10px] text-indigo-600 font-medium">Gross Profit − Operating Expenses</p>
             </div>
           </div>

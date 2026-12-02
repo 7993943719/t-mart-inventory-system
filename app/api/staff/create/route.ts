@@ -21,7 +21,7 @@ export async function POST(request: Request) {
     const token = authHeader.replace("Bearer ", "").trim();
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
+    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
     const supabaseAuth = createClient(supabaseUrl, supabaseKey, {
       auth: { persistSession: false },

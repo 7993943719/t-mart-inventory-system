@@ -59,7 +59,7 @@ export default function EditPurchaseBillPage() {
 
       const [billRes, prodRes] = await Promise.all([
         supabase.from("purchase_bills").select("*").eq("id", billId).single(),
-        supabase.from("products").select("*").eq("business_id", bizId).order("name", { ascending: true })
+        supabase.rpc("get_business_products", { p_business_id: bizId }),
       ]);
 
       if (billRes.error) throw billRes.error;

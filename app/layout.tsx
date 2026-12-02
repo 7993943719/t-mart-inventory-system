@@ -1,4 +1,6 @@
 import "./globals.css";
+import { AndroidBackButtonHandler } from "@/components/AndroidBackButtonHandler";
+import { AppUpdateChecker } from "@/components/AppUpdateChecker";
 
 export const metadata = {
   title: "T MART - Business Management Platform",
@@ -19,7 +21,10 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen">
-        {children}
+        <AndroidBackButtonHandler />
+        <AppUpdateChecker>
+          {children}
+        </AppUpdateChecker>
       </body>
     </html>
   );

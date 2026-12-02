@@ -1,7 +1,6 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
-import { createClient as createAdminClient } from "@supabase/supabase-js";
 import { enforceModulePermission } from "@/lib/permissions";
 import { revalidatePath } from "next/cache";
 
@@ -56,79 +55,160 @@ export async function saveProductAction(input: {
 
   await enforceModulePermission(supabase, user.id, input.businessId, "inventory");
 
-  // Check if caller is Owner or Admin for purchase_price write authority
+  // Verify business ownership or active Owner/Admin membership
+  const { data: businessObj } = await supabase
+    .from("businesses")
+    .select("owner_id")
+    .eq("id", input.businessId)
+    .maybeSingle();
+
+  const isOwner = businessObj?.owner_id === user.id;
+
   const { data: member } = await supabase
     .from("business_members")
-    .select("role")
+    .select("role, status")
     .eq("user_id", user.id)
     .eq("business_id", input.businessId)
     .maybeSingle();
 
+  const isMemberActive = !member?.status || String(member.status).toLowerCase() === "active";
   const role = (member?.role || "").toLowerCase();
-  const isOwnerOrAdmin = role === "owner" || role === "admin";
+  const isOwnerOrAdmin = isOwner || (isMemberActive && (role === "owner" || role === "admin"));
 
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const initialQty = Number(input.stockQuantity) || 0;
+  const isTrackExpiry = Boolean(input.trackExpiry);
 
-  const client = (isOwnerOrAdmin && serviceRoleKey && supabaseUrl)
-    ? createAdminClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } })
-    : supabase;
+  // Expiry tracking validation: require opening batch number and expiry date if initial stock > 0
+  if (isTrackExpiry && initialQty > 0) {
+    if (!input.openingBatchNumber?.trim() || !input.openingExpiryDate?.trim()) {
+      throw new Error("Opening batch number and expiry date are required when enabling expiry tracking for initial stock.");
+    }
+  }
 
-  const payload: any = {
+  // Pure metadata payload (OMITTING track_expiry, stock_quantity, and purchase_price from direct DML to avoid column-level permission denial)
+  const productPayload: any = {
     name: input.name.trim(),
     barcode: input.barcode.trim(),
     category: input.category.trim(),
     category_id: input.categoryId || null,
     selling_price: Number(input.sellingPrice) || 0,
     mrp: Number(input.mrp || input.sellingPrice) || 0,
-    stock_quantity: Number(input.stockQuantity) || 0,
     minimum_stock: Number(input.minimumStock) || 10,
     unit: input.unit.trim(),
-    business_id: input.businessId,
-    track_expiry: Boolean(input.trackExpiry),
     updated_at: new Date().toISOString(),
   };
 
-  // Include purchase_price only when caller is verified Owner or Admin
-  if (isOwnerOrAdmin && input.purchasePrice !== undefined) {
-    payload.purchase_price = Number(input.purchasePrice) || 0;
-  }
-
   let savedProductId = input.id;
+  let isNewProduct = false;
 
   if (input.id) {
-    const { error } = await client
+    // Existing product edit - ONLY update metadata. Never touch stock_quantity or track_expiry directly.
+    const { error } = await supabase
       .from("products")
-      .update(payload)
-      .eq("id", input.id);
+      .update(productPayload)
+      .eq("id", input.id)
+      .eq("business_id", input.businessId);
     if (error) throw new Error(error.message);
+
+    // If input.trackExpiry is explicitly provided on update, use set_product_expiry_tracking RPC
+    if (input.trackExpiry !== undefined) {
+      const { error: trackErr } = await supabase.rpc("set_product_expiry_tracking", {
+        p_business_id: input.businessId,
+        p_product_id: input.id,
+        p_enabled: Boolean(input.trackExpiry),
+        p_batch_number: input.openingBatchNumber?.trim() || null,
+        p_expiry_date: input.openingExpiryDate || null,
+        p_manufacture_date: null,
+      });
+      if (trackErr) throw new Error(`Failed to update expiry tracking: ${trackErr.message}`);
+    }
   } else {
-    const { data: newProd, error } = await client
+    isNewProduct = true;
+    const insertPayload: any = {
+      ...productPayload,
+      business_id: input.businessId,
+      created_at: new Date().toISOString(),
+    };
+
+    const { data: newProd, error } = await supabase
       .from("products")
-      .insert([{ ...payload, created_at: new Date().toISOString() }])
+      .insert([insertPayload])
       .select("id")
       .single();
     if (error) throw new Error(error.message);
-    if (newProd) savedProductId = newProd.id;
-  }
+    if (!newProd?.id) throw new Error("Failed to insert product record.");
+    savedProductId = newProd.id;
 
-  // If trackExpiry is enabled and opening batch details provided, create opening stock batch
-  if (Boolean(input.trackExpiry) && savedProductId && input.openingBatchNumber && input.openingExpiryDate) {
-    try {
-      await supabase.rpc("create_opening_stock_batch", {
+    // Handle initial opening stock creation for new products when initialQty > 0
+    if (initialQty > 0 && savedProductId) {
+      const { data: existingInitial } = await supabase
+        .from("stock_movements")
+        .select("id")
+        .eq("business_id", input.businessId)
+        .eq("product_id", savedProductId)
+        .eq("reference", "INITIAL_STOCK")
+        .limit(1);
+
+      if (!existingInitial || existingInitial.length === 0) {
+        const { error: stockErr } = await supabase.rpc("add_product_stock", {
+          p_business_id: input.businessId,
+          p_product_id: savedProductId,
+          p_quantity: initialQty,
+          p_supplier: "Opening Balance",
+          p_reference: "INITIAL_STOCK",
+          p_notes: "Initial stock created during product creation",
+          p_purchase_price: isOwnerOrAdmin ? (Number(input.purchasePrice) || 0) : null,
+          p_movement_date: new Date().toISOString().split("T")[0],
+        });
+
+        if (stockErr) {
+          throw new Error(`Product saved (ID: ${savedProductId}), but initial stock movement failed: ${stockErr.message}.`);
+        }
+      }
+
+      if (isTrackExpiry) {
+        const { error: batchErr } = await supabase.rpc("set_product_expiry_tracking", {
+          p_business_id: input.businessId,
+          p_product_id: savedProductId,
+          p_enabled: true,
+          p_batch_number: input.openingBatchNumber?.trim() || null,
+          p_expiry_date: input.openingExpiryDate || null,
+          p_manufacture_date: null,
+        });
+
+        if (batchErr) {
+          throw new Error(`Product saved (ID: ${savedProductId}) and initial stock logged, but opening batch assignment failed: ${batchErr.message}.`);
+        }
+      }
+    } else if (isTrackExpiry && savedProductId) {
+      const { error: trackErr } = await supabase.rpc("set_product_expiry_tracking", {
         p_business_id: input.businessId,
         p_product_id: savedProductId,
-        p_batch_number: input.openingBatchNumber.trim(),
-        p_expiry_date: input.openingExpiryDate,
-        p_quantity: Number(input.stockQuantity) || 0,
+        p_enabled: true,
+        p_batch_number: null,
+        p_expiry_date: null,
+        p_manufacture_date: null,
       });
-    } catch (batchErr) {
-      console.error("Error creating opening stock batch:", batchErr);
+      if (trackErr) {
+        throw new Error(`Product saved (ID: ${savedProductId}), but enabling expiry tracking failed: ${trackErr.message}`);
+      }
+    }
+  }
+
+  // Update purchase_price for verified Owner or Admin via secure RPC if provided
+  if (isOwnerOrAdmin && input.purchasePrice !== undefined && savedProductId) {
+    const { error: priceErr } = await supabase.rpc("set_product_purchase_price", {
+      p_business_id: input.businessId,
+      p_product_id: savedProductId,
+      p_purchase_price: Number(input.purchasePrice) || 0,
+    });
+    if (priceErr) {
+      throw new Error(`Product saved (ID: ${savedProductId}), but purchase price update failed: ${priceErr.message}`);
     }
   }
 
   revalidatePath("/dashboard/products");
-  return { success: true, message: "Product saved successfully." };
+  return { success: true, message: "Product saved successfully.", productId: savedProductId };
 }
 
 export async function createCategoryAction(input: {
@@ -149,7 +229,6 @@ export async function createCategoryAction(input: {
     throw new Error("Category name is required.");
   }
 
-  // Check case-insensitive duplicate within business
   const { data: existing, error: checkErr } = await supabase
     .from("categories")
     .select("id")

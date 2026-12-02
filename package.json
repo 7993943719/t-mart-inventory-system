@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^8.5.2",
+    "@capacitor/app": "^8.1.2",
     "@capacitor/core": "^8.5.2",
     "@supabase/ssr": "latest",
     "@supabase/supabase-js": "latest",
@@ -26,6 +27,7 @@
     "@types/react-dom": "latest",
     "autoprefixer": "^10.6.1",
     "postcss": "^8.5.28",
+    "supabase": "^3.1.0",
     "tailwindcss": "^4.3.3",
     "typescript": "latest"
   }

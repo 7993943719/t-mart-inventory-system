@@ -25,12 +25,13 @@ export async function createBusiness(formData: FormData) {
     redirect(`/create-business?error=${encodeURIComponent("A valid owner mobile phone number is required.")}`);
   }
 
-  // Invoke verified live production RPC using exact supported parameters:
-  // p_business_name, p_business_type, p_billing_cycle
+  // Invoke verified RPC passing exact supported parameters:
+  // p_business_name, p_business_type, p_billing_cycle, p_owner_phone
   const { data: rpcData, error: rpcError } = await supabase.rpc("create_business_with_trial", {
     p_business_name: name,
     p_business_type: businessType,
     p_billing_cycle: billingCycle === "yearly" ? "yearly" : "monthly",
+    p_owner_phone: phone,
   });
 
   if (rpcError || !rpcData || rpcData.success === false || !rpcData.business_id) {

@@ -239,13 +239,32 @@ export default function StockPage() {
 
       if (prof?.full_name) setUserName(prof.full_name);
 
-      const [prodsRes, movementsRes] = await Promise.all([
+      const [prodsRes, movementsRes, billsDataRes] = await Promise.all([
         supabase.rpc("get_business_products", { p_business_id: activeBizId }),
         supabase.from("stock_movements").select("*").eq("business_id", activeBizId).order("created_at", { ascending: false }).limit(100),
+        supabase.from("purchase_bills").select("invoice_no").eq("business_id", activeBizId),
       ]);
 
       setProducts(prodsRes.data || []);
       setMovements(movementsRes.data || []);
+      if (billsDataRes.data) {
+        const genNo = (bills: any[]) => {
+          if (!bills || bills.length === 0) return "INV-001";
+          let maxNum = 0;
+          for (const b of bills) {
+            const inv = b.invoice_no || "";
+            const match = inv.match(/(\d+)/);
+            if (match) {
+              const num = parseInt(match[1], 10);
+              if (!isNaN(num) && num > maxNum) maxNum = num;
+            }
+          }
+          return `INV-${String(maxNum + 1).padStart(3, "0")}`;
+        };
+        setInvoiceNo(genNo(billsDataRes.data));
+      } else {
+        setInvoiceNo("INV-001");
+      }
     } catch (err: any) {
       console.error("Failed to load inventory data", err);
       setErrorMsg(err.message || "Failed to load inventory.");

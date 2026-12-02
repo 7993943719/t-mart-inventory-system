@@ -33,6 +33,7 @@ export async function createBusiness(formData: FormData) {
       p_business_name: name,
       p_business_type: "Supermarket",
       p_billing_cycle: "monthly",
+      p_owner_phone: null,
     }
   );
 

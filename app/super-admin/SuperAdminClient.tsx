@@ -102,6 +102,61 @@ export default function SuperAdminClient({
   const [confirmPermNameInput, setConfirmPermNameInput] = useState("");
   const [permDeleting, setPermDeleting] = useState(false);
 
+  // App Update Config State
+  const [updateConfig, setUpdateConfig] = useState<any>({
+    latest_version: "1.0.2",
+    min_supported_version: "1.0.0",
+    is_critical: false,
+    update_message: "A critical update is available. Please update to continue.",
+    play_store_url: "https://play.google.com/store/apps/details?id=com.tmart.twebapp",
+    apk_url: "",
+  });
+  const [savingUpdateConfig, setSavingUpdateConfig] = useState(false);
+
+  useEffect(() => {
+    async function loadUpdateConfig() {
+      const { data } = await supabase.from("app_update_config").select("*").limit(1).single();
+      if (data) setUpdateConfig(data);
+    }
+    loadUpdateConfig();
+  }, [supabase]);
+
+  const handleSaveUpdateConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingUpdateConfig(true);
+    setErrorMsg("");
+    setSuccessMsg("");
+
+    try {
+      if (updateConfig.id) {
+        const { error } = await supabase
+          .from("app_update_config")
+          .update({
+            latest_version: updateConfig.latest_version,
+            min_supported_version: updateConfig.min_supported_version,
+            is_critical: updateConfig.is_critical,
+            update_message: updateConfig.update_message,
+            play_store_url: updateConfig.play_store_url,
+            apk_url: updateConfig.apk_url,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", updateConfig.id);
+        if (error) throw new Error(error.message);
+      } else {
+        const { error } = await supabase
+          .from("app_update_config")
+          .insert([updateConfig]);
+        if (error) throw new Error(error.message);
+      }
+      setSuccessMsg("App update configuration saved successfully!");
+      setTimeout(() => setSuccessMsg(""), 3000);
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to save update config.");
+    } finally {
+      setSavingUpdateConfig(false);
+    }
+  };
+
   const plansList = [
     { id: "basic", label: "Basic Plan", amount: 99, defaultLimit: 1, desc: "Essential POS billing & stock management" },
     { id: "pro", label: "Pro Plan", amount: 250, defaultLimit: 1, desc: "Advanced multi-counter inventory & staff management" },
@@ -419,6 +474,98 @@ export default function SuperAdminClient({
 
       {/* MAIN CONTENT AREA — ONE PAGE VERTICAL SCROLL LAYOUT */}
       <main className="max-w-7xl mx-auto p-4 sm:p-8 space-y-10">
+        {/* CRITICAL APP UPDATE CONFIGURATION SECTION */}
+        <div className="bg-slate-900 p-6 sm:p-8 rounded-3xl border border-slate-800 space-y-6">
+          <div className="flex justify-between items-center border-b border-slate-800 pb-4">
+            <div>
+              <h3 className="text-base font-black text-white flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-indigo-400" /> Critical App Update Configuration
+              </h3>
+              <p className="text-xs text-slate-400">Manage minimum supported Android app versions and force mandatory critical update alerts.</p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveUpdateConfig} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-bold text-slate-300">
+            <div>
+              <label className="block mb-1 text-slate-400">Latest App Version</label>
+              <input
+                type="text"
+                value={updateConfig.latest_version || ""}
+                onChange={(e) => setUpdateConfig({ ...updateConfig, latest_version: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white outline-none focus:border-indigo-500 h-11"
+                placeholder="1.0.2"
+              />
+            </div>
+
+            <div>
+              <label className="block mb-1 text-slate-400">Minimum Supported Version (Force Update if Lower)</label>
+              <input
+                type="text"
+                value={updateConfig.min_supported_version || ""}
+                onChange={(e) => setUpdateConfig({ ...updateConfig, min_supported_version: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white outline-none focus:border-indigo-500 h-11"
+                placeholder="1.0.0"
+              />
+            </div>
+
+            <div className="sm:col-span-2 flex items-center gap-3 bg-slate-950 p-4 rounded-xl border border-slate-800">
+              <input
+                type="checkbox"
+                id="is_critical"
+                checked={Boolean(updateConfig.is_critical)}
+                onChange={(e) => setUpdateConfig({ ...updateConfig, is_critical: e.target.checked })}
+                className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
+              />
+              <label htmlFor="is_critical" className="text-xs font-bold text-white cursor-pointer select-none">
+                Enable Critical Mandatory Update Check (Blocks outdated app users until updated)
+              </label>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block mb-1 text-slate-400">Update Announcement Message</label>
+              <textarea
+                rows={2}
+                value={updateConfig.update_message || ""}
+                onChange={(e) => setUpdateConfig({ ...updateConfig, update_message: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white outline-none focus:border-indigo-500"
+                placeholder="A critical security update is available..."
+              />
+            </div>
+
+            <div>
+              <label className="block mb-1 text-slate-400">Google Play Store URL</label>
+              <input
+                type="url"
+                value={updateConfig.play_store_url || ""}
+                onChange={(e) => setUpdateConfig({ ...updateConfig, play_store_url: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white outline-none focus:border-indigo-500 h-11"
+                placeholder="https://play.google.com/store/apps/details?id=com.tmart.twebapp"
+              />
+            </div>
+
+            <div>
+              <label className="block mb-1 text-slate-400">Direct APK Download URL (Optional)</label>
+              <input
+                type="url"
+                value={updateConfig.apk_url || ""}
+                onChange={(e) => setUpdateConfig({ ...updateConfig, apk_url: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white outline-none focus:border-indigo-500 h-11"
+                placeholder="https://..."
+              />
+            </div>
+
+            <div className="sm:col-span-2 pt-2">
+              <button
+                type="submit"
+                disabled={savingUpdateConfig}
+                className="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black text-xs rounded-xl shadow-lg transition cursor-pointer flex items-center justify-center gap-2"
+              >
+                {savingUpdateConfig ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save Update Configuration"}
+              </button>
+            </div>
+          </form>
+        </div>
+
         {successMsg && (
           <div className="p-4 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-2xl text-xs font-bold">
             {successMsg}

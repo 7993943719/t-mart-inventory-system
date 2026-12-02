@@ -69,13 +69,15 @@ export default async function DashboardPage() {
     .single();
 
   const userName = profile?.full_name || user.user_metadata?.full_name || "Admin";
+  const isOwner = Boolean(business && business.owner_id === user.id);
 
   return (
     <DashboardView
       businessId={business?.id || user.id}
       businessName={business?.name || "TWEB"}
       userName={userName}
-      role={membership.role || "Admin"}
+      role={membership?.role || "Admin"}
+      isOwner={isOwner}
     />
   );
 }

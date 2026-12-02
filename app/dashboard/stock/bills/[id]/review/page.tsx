@@ -56,17 +56,19 @@ export default function BillReviewPage() {
       setBill(billData);
 
       // Initialize selling prices and expiry flags state from bill items
-      if (billData && billData.items) {
+      if (billData && billData.items && memberships && memberships.length > 0) {
         const initialPrices: { [key: string]: string } = {};
         const initialFlags: { [key: string]: { track_expiry: boolean; name: string } } = {};
 
+        const activeBizId = memberships[0].business_id || memberships[0].businesses?.id;
+        const { data: prodsData } = await supabase.rpc("get_business_products", {
+          p_business_id: activeBizId,
+        });
+        const prodMap = new Map(((prodsData || []) as any[]).map((p) => [p.id, p]));
+
         for (const item of billData.items) {
           const prodId = item.product_id;
-          const { data: prodData } = await supabase
-            .from("products")
-            .select("selling_price, track_expiry, name")
-            .eq("id", prodId)
-            .single();
+          const prodData = prodMap.get(prodId);
 
           initialPrices[prodId] = prodData?.selling_price ? String(prodData.selling_price) : String(Number(item.landedCostPerUnit || item.purchase_price || 0) * 1.25);
           initialFlags[prodId] = {

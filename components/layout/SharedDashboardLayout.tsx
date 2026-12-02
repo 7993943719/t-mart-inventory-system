@@ -15,6 +15,7 @@ import {
   UserCheck,
   Truck,
   Share2,
+  Building,
 } from "lucide-react";
 
 interface Props {
@@ -52,6 +53,7 @@ export function SharedDashboardLayout({
     { label: "Bills", icon: ShoppingCart, path: "/dashboard/sales" },
     { label: "Customers", icon: UserCheck, path: "/dashboard/customers" },
     { label: "Vendors", icon: Truck, path: "/dashboard/purchases" },
+    { label: "KATHA Ledger", icon: Building, path: "/dashboard/balnora" },
     { label: "Stock", icon: Boxes, path: "/dashboard/stock" },
     { label: "Expiry", icon: CalendarClock, path: "/dashboard/expiry" },
     { label: "Staff", icon: Users, path: "/dashboard/staff" },

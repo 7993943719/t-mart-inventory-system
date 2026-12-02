@@ -37,8 +37,9 @@ export default function ProductsPage() {
   const [businessName, setBusinessName] = useState("Perikapally");
   const [userName, setUserName] = useState("Admin");
   const [role, setRole] = useState("OWNER");
+  const [isOwner, setIsOwner] = useState(false);
 
-  const isOwnerOrAdmin = ["OWNER", "ADMIN"].includes((role || "").toUpperCase().trim());
+  const isOwnerOrAdmin = isOwner || ["OWNER", "ADMIN"].includes((role || "").toUpperCase().trim());
   const isDemoMode = process.env.NEXT_PUBLIC_TWEB_DEMO_MODE === "true";
 
   const loadCategories = async () => {
@@ -105,10 +106,25 @@ export default function ProductsPage() {
       if (memberships && memberships.length > 0) {
         const mem = memberships[0];
         const biz = mem.businesses;
-        setBusinessName(biz?.name || "Perikapally");
-        setRole(mem.role || "OWNER");
+        const actualIsOwner = Boolean(biz && user && biz.owner_id === user.id);
+        setIsOwner(actualIsOwner);
+        setBusinessName(biz?.name || "TWEB Supermarket");
+        setRole(actualIsOwner ? "OWNER" : (mem.role || "ADMIN"));
         bizId = mem.business_id;
         setBusinessId(bizId);
+      } else {
+        const { data: ownedBiz } = await supabase
+          .from("businesses")
+          .select("id, name, owner_id")
+          .eq("owner_id", user.id)
+          .maybeSingle();
+        if (ownedBiz) {
+          setIsOwner(true);
+          setBusinessName(ownedBiz.name);
+          setRole("OWNER");
+          setBusinessId(ownedBiz.id);
+          bizId = ownedBiz.id;
+        }
       }
 
       const { data: prof } = await supabase

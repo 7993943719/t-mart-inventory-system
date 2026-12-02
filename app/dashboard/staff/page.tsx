@@ -18,6 +18,7 @@ import {
   UserX,
   Sliders,
   Loader2,
+  KeyRound,
 } from "lucide-react";
 
 const roleMap = {
@@ -519,8 +520,11 @@ export default function StaffPage() {
                 const memberName = m.profiles?.full_name || "Team Member";
                 const memberEmail = m.profiles?.email || "N/A";
                 const isActive = m.status !== "Inactive";
-                const isOwner = (m.role || "").toLowerCase() === "owner";
-                const currentPerms: string[] = m.permissions || [];
+                const isTargetOwner = (m.role || "").toLowerCase() === "owner" || m.user_id === business?.owner_id;
+                const isOwner = isTargetOwner;
+                const currentPerms: string[] = isTargetOwner
+                  ? availableModules.map((mod) => mod.id)
+                  : (m.permissions || []);
 
                 return (
                   <div key={m.id} className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4 hover:shadow-md transition flex flex-col justify-between">
@@ -547,7 +551,7 @@ export default function StaffPage() {
                         </div>
                         <div>
                           <span className="text-slate-400 text-[10px] uppercase font-bold block">Permitted Modules</span>
-                          <span className="font-bold text-slate-700">{currentPerms.length} enabled</span>
+                          <span className="font-bold text-slate-700">{isTargetOwner ? "All Modules (Full Access)" : `${currentPerms.length} enabled`}</span>
                         </div>
                       </div>
                     </div>
@@ -566,23 +570,25 @@ export default function StaffPage() {
                         </button>
 
                         {!isOwner ? (
-                          <div className="flex gap-2">
+                          <div className="flex gap-1.5 flex-wrap">
                             <button
+                              type="button"
                               onClick={() => {
                                 setSelectedStaff(m);
                                 setRole(reverseRoleMap[(m.role || "").toLowerCase()] || "Admin");
                                 setEditModalOpen(true);
                               }}
-                              className="px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-extrabold rounded-xl text-xs transition cursor-pointer"
+                              className="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 font-extrabold rounded-xl text-xs transition cursor-pointer"
                             >
                               Edit
                             </button>
                             <button
+                              type="button"
                               onClick={() => {
                                 setSelectedStaff(m);
                                 setDisableModalOpen(true);
                               }}
-                              className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold rounded-xl text-xs transition cursor-pointer"
+                              className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold rounded-xl text-xs transition cursor-pointer"
                             >
                               Disable
                             </button>
@@ -730,7 +736,9 @@ export default function StaffPage() {
       )}
 
       {/* PER-STAFF MODULE PERMISSIONS MODAL */}
-      {permissionsModalOpen && selectedStaff && isAdminOrOwner && (
+      {permissionsModalOpen && selectedStaff && isAdminOrOwner && (() => {
+        const isSelectedOwner = (selectedStaff.role || "").toLowerCase() === "owner" || selectedStaff.user_id === business?.owner_id;
+        return (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-[calc(100%-24px)] p-6 sm:p-8 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] overflow-y-auto text-xs text-slate-900">
             <div className="flex justify-between items-center border-b pb-3">
@@ -743,24 +751,37 @@ export default function StaffPage() {
 
             <form onSubmit={handleSavePermissions} className="space-y-4">
               <p className="text-xs text-slate-500 font-medium">
-                Select the modules this staff member is permitted to access:
+                {isSelectedOwner
+                  ? "Business Owner permissions are read-only because full access is granted by default:"
+                  : "Select the modules this staff member is permitted to access:"}
               </p>
+
+              {isSelectedOwner && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-[11px] font-semibold text-indigo-900 leading-relaxed">
+                  💡 Business Owner automatically has full access to all business modules and settings.
+                </div>
+              )}
 
               <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
                 {availableModules.map((mod) => {
-                  const isChecked = staffPermissions.includes(mod.id);
+                  const isChecked = isSelectedOwner || staffPermissions.includes(mod.id);
                   return (
                     <div
                       key={mod.id}
                       onClick={() => {
+                        if (isSelectedOwner) return;
                         if (isChecked) {
                           setStaffPermissions(staffPermissions.filter((p) => p !== mod.id));
                         } else {
                           setStaffPermissions([...staffPermissions, mod.id]);
                         }
                       }}
-                      className={`p-3 rounded-xl border cursor-pointer flex items-center justify-between transition ${
-                        isChecked ? "bg-indigo-50 border-indigo-300 text-indigo-900 font-bold" : "bg-slate-50 border-slate-200 text-slate-700"
+                      className={`p-3 rounded-xl border flex items-center justify-between transition ${
+                        isSelectedOwner
+                          ? "bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed font-bold"
+                          : isChecked
+                          ? "bg-indigo-50 border-indigo-300 text-indigo-900 font-bold cursor-pointer"
+                          : "bg-slate-50 border-slate-200 text-slate-700 cursor-pointer"
                       }`}
                     >
                       <span className="text-xs">{mod.label}</span>
@@ -782,16 +803,17 @@ export default function StaffPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={savingPermissions}
+                  disabled={isSelectedOwner || savingPermissions}
                   className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-black rounded-xl shadow-md cursor-pointer min-h-[44px] flex items-center justify-center gap-1.5"
                 >
-                  {savingPermissions ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save Permissions"}
+                  {savingPermissions ? <Loader2 className="w-4 h-4 animate-spin" /> : isSelectedOwner ? "Full Access Automatic" : "Save Permissions"}
                 </button>
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* DISABLE STAFF MODAL */}
       {disableModalOpen && selectedStaff && isAdminOrOwner && (

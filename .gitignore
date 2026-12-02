@@ -43,6 +43,8 @@ Thumbs.db
 New _ Edge Functions _ *
 .vercel
 .env*
+backups/
+*.sql.backup*
 
 # Android signing credentials — never commit
 /android/app/keystore.properties

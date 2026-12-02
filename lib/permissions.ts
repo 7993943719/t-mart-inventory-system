@@ -16,7 +16,7 @@ export type AppModule = typeof ALLOWED_MODULES[number];
 export function canViewFinancials(role: string, permissions: any, isOwner: boolean = false): boolean {
   if (isOwner) return true;
   const r = (role || "").toLowerCase();
-  if (r === "owner" || r === "accountant") return true;
+  if (r === "accountant") return true;
   if (Array.isArray(permissions)) {
     return permissions.includes("finance.view") || permissions.includes("financials") || permissions.includes("cost_view");
   }
@@ -31,7 +31,7 @@ export async function hasModulePermission(
 ): Promise<boolean> {
   if (!userId || !businessId || !moduleName) return false;
 
-  // 1. Authenticate & check direct ownership using businesses.owner_id
+  // 1. Authenticate & check direct ownership strictly using businesses.owner_id === userId
   const { data: biz } = await supabase
     .from("businesses")
     .select("owner_id")
@@ -56,8 +56,6 @@ export async function hasModulePermission(
   if (status !== "active" && status !== "") return false;
 
   const role = (member.role || "").toLowerCase();
-  if (role === "owner") return true;
-
   const perms = member.permissions;
 
   // 3. Handle canonical financial permission key "finance.view" (and legacy aliases)
@@ -78,7 +76,7 @@ export async function hasModulePermission(
     return false;
   }
 
-  // 5. Default role presets
+  // 5. Default role presets (Non-owner roles)
   if (role === "admin" || role === "second_admin") {
     return ["billing", "customers", "inventory", "reports", "staff", "settings", "delivery"].includes(moduleName);
   }

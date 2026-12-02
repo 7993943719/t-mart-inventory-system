@@ -318,13 +318,18 @@ function BillingContent() {
             }
             const amt = Number(rawAmt);
             const pType = (p.payment_type || "payment").toLowerCase().trim();
-            if (pType !== 'payment' && pType !== 'opening_balance' && pType !== 'refund' && pType !== 'customer_credit' && pType !== 'advance_balance') {
+            if (pType !== 'payment' && pType !== 'opening_balance' && pType !== 'refund' && pType !== 'correction' && pType !== 'customer_credit' && pType !== 'advance_balance') {
               throw new Error(`Unrecognized payment_type "${p.payment_type}" in sales_payments ledger.`);
             }
             if (amt < 0) {
               throw new Error("Negative payment amount in sales_payments ledger is prohibited.");
             }
-            return pType === 'refund' ? acc - amt : (pType === 'customer_credit' || pType === 'advance_balance' ? acc : acc + amt);
+            // Refunds and paid-amount corrections reduce the collected amount.
+            // Opening balances and normal payments increase it. Customer credit
+            // and advance-balance references are not payments collected for this sale.
+            if (pType === "refund" || pType === "correction") return acc - amt;
+            if (pType === "customer_credit" || pType === "advance_balance") return acc;
+            return acc + amt;
           }, 0);
 
           // Legacy invoices may predate sales_payments ledger creation.
