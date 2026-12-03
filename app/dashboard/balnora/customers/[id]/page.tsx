@@ -55,6 +55,12 @@ export default function BalnoraCustomerDetailPage() {
   const [txNotes, setTxNotes] = useState("");
   const [txSaving, setTxSaving] = useState(false);
 
+  // WhatsApp Image Preview Modal State
+  const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [previewFile, setPreviewFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [generatingTxId, setGeneratingTxId] = useState<string | null>(null);
+
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
@@ -198,7 +204,64 @@ export default function BalnoraCustomerDetailPage() {
     [displayTransactions]
   );
 
-  // Canvas Image Receipt Generators for WhatsApp Sharing
+  // Canvas Image Generator for Individual Transaction Card
+  const generateTransactionCardBlob = async (tx: any): Promise<Blob | null> => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 500;
+    canvas.height = 350;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    const isCredit = tx.transaction_type === "CREDIT_GIVEN";
+
+    // Background color
+    ctx.fillStyle = isCredit ? "#FEE2E2" : "#DCFCE7";
+    ctx.fillRect(0, 0, 500, 350);
+
+    // Card border
+    ctx.strokeStyle = isCredit ? "#FCA5A5" : "#86EFAC";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(10, 10, 480, 330);
+
+    // Heading
+    ctx.fillStyle = isCredit ? "#B91C1C" : "#15803D";
+    ctx.font = "900 24px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(isCredit ? "CREDIT GIVEN" : "PAYMENT RECEIVED", 250, 65);
+
+    // Subheading
+    ctx.font = "600 13px sans-serif";
+    ctx.fillStyle = isCredit ? "#991B1B" : "#166534";
+    ctx.fillText(isCredit ? "Amount given" : "Amount received", 250, 95);
+
+    // Amount (Large and bold)
+    ctx.font = "900 42px sans-serif";
+    ctx.fillStyle = isCredit ? "#991B1B" : "#14532D";
+    ctx.fillText(money(Number(tx.amount)), 250, 175);
+
+    // Metadata (Customer Name & Date)
+    ctx.font = "600 13px sans-serif";
+    ctx.fillStyle = "#334155";
+    ctx.fillText(`Customer: ${customer?.name || "Customer"}`, 250, 225);
+    ctx.fillText(`Date: ${new Date(tx.transaction_date).toLocaleDateString("en-IN")}`, 250, 250);
+
+    if (tx.notes) {
+      ctx.font = "500 12px sans-serif";
+      ctx.fillStyle = "#64748b";
+      ctx.fillText(`Notes: ${tx.notes}`, 250, 275);
+    }
+
+    // Branding: TWEB
+    ctx.font = "900 16px sans-serif";
+    ctx.fillStyle = isCredit ? "#7F1D1D" : "#065F46";
+    ctx.fillText("TWEB", 250, 315);
+
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), "image/png");
+    });
+  };
+
+  // Canvas Image Generator for Balance Statement
   const generateBalanceReceiptBlob = async (): Promise<Blob | null> => {
     const canvas = document.createElement("canvas");
     canvas.width = 600;
@@ -286,91 +349,6 @@ export default function BalnoraCustomerDetailPage() {
     });
   };
 
-  const generateTransactionReceiptBlob = async (tx: any): Promise<Blob | null> => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 600;
-    canvas.height = 420;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, 600, 420);
-
-    const grad = ctx.createLinearGradient(0, 0, 600, 100);
-    grad.addColorStop(0, "#1e3a8a");
-    grad.addColorStop(1, "#312e81");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 600, 100);
-
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 22px sans-serif";
-    ctx.fillText(business?.name || "TWEB Business", 30, 45);
-    ctx.font = "13px sans-serif";
-    ctx.fillStyle = "#93c5fd";
-    ctx.fillText("Transaction Receipt", 30, 70);
-
-    ctx.textAlign = "right";
-    ctx.font = "12px sans-serif";
-    ctx.fillStyle = "#e2e8f0";
-    ctx.fillText(new Date(tx.transaction_date).toLocaleString("en-IN"), 570, 55);
-
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#f8fafc";
-    ctx.fillRect(30, 120, 540, 70);
-    ctx.strokeStyle = "#e2e8f0";
-    ctx.strokeRect(30, 120, 540, 70);
-
-    ctx.fillStyle = "#0f172a";
-    ctx.font = "bold 15px sans-serif";
-    ctx.fillText(`Customer: ${customer?.name}`, 50, 150);
-    ctx.font = "13px sans-serif";
-    ctx.fillStyle = "#64748b";
-    ctx.fillText(`Mobile: ${customer?.mobile || "N/A"}`, 50, 172);
-
-    const isCredit = tx.transaction_type === "CREDIT_GIVEN";
-    ctx.fillStyle = "#334155";
-    ctx.font = "14px sans-serif";
-    ctx.fillText("Transaction Type:", 50, 230);
-    ctx.textAlign = "right";
-    ctx.font = "bold 14px sans-serif";
-    ctx.fillStyle = isCredit ? "#dc2626" : "#059669";
-    ctx.fillText(tx.transaction_type.replace(/_/g, " "), 550, 230);
-
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#334155";
-    ctx.font = "14px sans-serif";
-    ctx.fillText("Amount:", 50, 265);
-    ctx.textAlign = "right";
-    ctx.font = "bold 18px sans-serif";
-    ctx.fillStyle = isCredit ? "#dc2626" : "#059669";
-    ctx.fillText(money(Number(tx.amount)), 550, 265);
-
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#334155";
-    ctx.font = "14px sans-serif";
-    ctx.fillText("Notes / Ref:", 50, 300);
-    ctx.textAlign = "right";
-    ctx.font = "13px sans-serif";
-    ctx.fillStyle = "#475569";
-    ctx.fillText(tx.notes || "—", 550, 300);
-
-    ctx.strokeStyle = "#cbd5e1";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(50, 330);
-    ctx.lineTo(550, 330);
-    ctx.stroke();
-
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "11px sans-serif";
-    ctx.fillText("Powered by TWEB Business Management Platform", 300, 385);
-
-    return new Promise((resolve) => {
-      canvas.toBlob((blob) => resolve(blob), "image/png");
-    });
-  };
-
   const handleShareBalanceWhatsApp = async () => {
     try {
       const blob = await generateBalanceReceiptBlob();
@@ -412,39 +390,69 @@ export default function BalnoraCustomerDetailPage() {
     window.location.href = `sms:${mobile}?body=${text}`;
   };
 
-  const handleShareTxWhatsApp = async (tx: any) => {
+  // Workflow: Click WhatsApp logo -> generate PNG -> show preview modal -> User taps Share on WhatsApp
+  const handlePrepareTxWhatsAppPreview = async (tx: any) => {
+    setGeneratingTxId(tx.id);
+    setErrorMsg("");
     try {
-      const blob = await generateTransactionReceiptBlob(tx);
+      const blob = await generateTransactionCardBlob(tx);
       if (!blob) {
-        setErrorMsg("Failed to generate transaction PNG receipt image.");
+        setErrorMsg("Failed to generate transaction PNG image.");
+        setGeneratingTxId(null);
         return;
       }
-      const file = new File([blob], `Transaction_Receipt_${tx.id.slice(0, 8)}.png`, { type: "image/png" });
+      const file = new File([blob], `TWEB_Payment_${tx.id.slice(0, 8)}.png`, { type: "image/png" });
+      const url = URL.createObjectURL(blob);
 
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      setPreviewFile(file);
+      setPreviewUrl(url);
+      setPreviewModalOpen(true);
+    } catch (err: any) {
+      console.error("Transaction image generation error:", err);
+      setErrorMsg("Could not generate transaction payment image.");
+    } finally {
+      setGeneratingTxId(null);
+    }
+  };
+
+  const handleExecuteModalShare = async () => {
+    if (!previewFile || !previewUrl) return;
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [previewFile] })) {
         await navigator.share({
-          files: [file],
-          title: `Transaction Receipt - ${business?.name}`,
-          text: `Transaction: ${tx.transaction_type.replace(/_/g, " ")} of ${money(Number(tx.amount))} on ${new Date(tx.transaction_date).toLocaleDateString("en-IN")}.`,
+          files: [previewFile],
+          title: "TWEB Payment",
+          text: `Payment Receipt from ${business?.name}`,
         });
       } else {
-        const url = URL.createObjectURL(blob);
+        // Unsupported sharing: allow download/save
         const a = document.createElement("a");
-        a.href = url;
-        a.download = `Transaction_Receipt_${tx.id.slice(0, 8)}.png`;
+        a.href = previewUrl;
+        a.download = previewFile.name;
         a.click();
-        URL.revokeObjectURL(url);
-
-        const text = encodeURIComponent(`Transaction Update: ${tx.transaction_type.replace(/_/g, " ")} of ${money(Number(tx.amount))} on ${new Date(tx.transaction_date).toLocaleDateString("en-IN")} at ${business?.name}.`);
-        const mobile = customer?.mobile ? customer.mobile.replace(/\D/g, "") : "";
-        window.open(`https://wa.me/${mobile}?text=${text}`, "_blank");
+        setSuccessMsg("Payment image downloaded successfully!");
+        setTimeout(() => setSuccessMsg(""), 3000);
       }
+      // Close preview modal and cleanup
+      URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(null);
+      setPreviewFile(null);
+      setPreviewModalOpen(false);
     } catch (err: any) {
       if (err.name !== "AbortError") {
-        console.error("WhatsApp transaction share error:", err);
-        setErrorMsg(err.message || "Could not share transaction receipt via WhatsApp.");
+        console.error("Modal share error:", err);
+        setErrorMsg("Could not share image file.");
       }
     }
+  };
+
+  const handleClosePreviewModal = () => {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+    }
+    setPreviewUrl(null);
+    setPreviewFile(null);
+    setPreviewModalOpen(false);
   };
 
   const handleShareTxSms = (tx: any) => {
@@ -825,11 +833,16 @@ export default function BalnoraCustomerDetailPage() {
                       {/* WhatsApp Row Share */}
                       <button
                         type="button"
-                        onClick={() => handleShareTxWhatsApp(t)}
-                        className="p-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-600 transition cursor-pointer"
+                        onClick={() => handlePrepareTxWhatsAppPreview(t)}
+                        disabled={generatingTxId === t.id}
+                        className="p-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-600 transition cursor-pointer disabled:opacity-50"
                         title="Share via WhatsApp"
                       >
-                        <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z"/></svg>
+                        {generatingTxId === t.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                        ) : (
+                          <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z"/></svg>
+                        )}
                       </button>
                       {/* SMS Row Share */}
                       <button
@@ -868,6 +881,41 @@ export default function BalnoraCustomerDetailPage() {
             </div>
           )}
         </div>
+
+        {/* WHATSAPP PAYMENT IMAGE PREVIEW MODAL */}
+        {previewModalOpen && (
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-200 space-y-5 text-center">
+              <div className="flex justify-between items-center border-b pb-3">
+                <h3 className="text-base font-black text-slate-900">WhatsApp Payment Preview</h3>
+                <button onClick={handleClosePreviewModal} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X className="w-5 h-5" /></button>
+              </div>
+
+              {previewUrl && (
+                <div className="my-2">
+                  <img src={previewUrl} alt="Payment Preview" className="mx-auto rounded-2xl shadow-md max-w-full h-auto border border-slate-200" />
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-2 border-t">
+                <button
+                  type="button"
+                  onClick={handleClosePreviewModal}
+                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold rounded-xl cursor-pointer text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExecuteModalShare}
+                  className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-xl shadow-md cursor-pointer text-xs flex items-center justify-center gap-1.5"
+                >
+                  Share on WhatsApp
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* EDIT PROFILE MODAL */}
         {editModalOpen && (
