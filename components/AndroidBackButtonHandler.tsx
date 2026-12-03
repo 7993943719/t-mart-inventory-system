@@ -3,7 +3,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { App } from "@capacitor/app";
 import { useRouter, usePathname } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
 
 export function AndroidBackButtonHandler() {
   const router = useRouter();
@@ -11,30 +10,6 @@ export function AndroidBackButtonHandler() {
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const pathnameRef = useRef(pathname);
   const historyStackRef = useRef<string[]>([pathname || "/dashboard"]);
-
-  // Client-side session restoration guard with setSession synchronization and getUser() validation for Android WebView / Chrome cold starts
-  useEffect(() => {
-    const restoreSession = async () => {
-      try {
-        const supabase = createClient();
-        const { data: { session } } = await supabase.auth.getSession();
-        const currentPath = window.location.pathname;
-        if (session && (currentPath === "/login" || currentPath === "/")) {
-          // Explicitly sync session from client storage (localStorage) to document.cookie
-          await supabase.auth.setSession(session);
-          const { data: { user }, error } = await supabase.auth.getUser();
-          if (user && !error) {
-            window.location.replace("/dashboard");
-          } else {
-            console.debug("Session validation failed during restoration:", error?.message);
-          }
-        }
-      } catch (err) {
-        console.debug("Session restoration check error:", err);
-      }
-    };
-    void restoreSession();
-  }, []);
 
   useEffect(() => {
     pathnameRef.current = pathname;
