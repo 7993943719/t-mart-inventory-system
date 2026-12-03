@@ -13,6 +13,9 @@ import {
   X,
   ShieldAlert,
   Pencil,
+  FileText,
+  Share2,
+  MessageSquare,
 } from "lucide-react";
 
 export default function BalnoraEditCustomerTransactionPage() {
@@ -185,6 +188,33 @@ export default function BalnoraEditCustomerTransactionPage() {
     }
   };
 
+  const handleShareWhatsApp = () => {
+    if (!transaction || !customer) return;
+    const typeLabel = (transaction.transaction_type || "").replace(/_/g, " ");
+    const dateStr = new Date(transaction.transaction_date).toLocaleString("en-IN");
+    const amtStr = "₹" + Number(transaction.amount || 0).toFixed(2);
+    const notesStr = transaction.notes ? ` Notes: ${transaction.notes}` : "";
+    const text = `*${business?.name || "TWEB"} - Transaction Receipt*
+Customer: ${customer.name}
+Type: ${typeLabel}
+Amount: ${amtStr}
+Date: ${dateStr}${notesStr}`;
+
+    const encoded = encodeURIComponent(text);
+    const mobile = customer.mobile ? customer.mobile.replace(/\D/g, "") : "";
+    window.open(`https://wa.me/${mobile}?text=${encoded}`, "_blank");
+  };
+
+  const handleShareSms = () => {
+    if (!transaction || !customer) return;
+    const typeLabel = (transaction.transaction_type || "").replace(/_/g, " ");
+    const dateStr = new Date(transaction.transaction_date).toLocaleDateString("en-IN");
+    const amtStr = "₹" + Number(transaction.amount || 0).toFixed(2);
+    const text = encodeURIComponent(`${business?.name || "TWEB"}: ${typeLabel} of ${amtStr} on ${dateStr} for ${customer.name}.`);
+    const mobile = customer.mobile ? customer.mobile.replace(/\D/g, "") : "";
+    window.location.href = `sms:${mobile}?body=${text}`;
+  };
+
   if (loading) {
     return (
       <SharedDashboardLayout pageTitle="Edit Khata Transaction">
@@ -249,7 +279,7 @@ export default function BalnoraEditCustomerTransactionPage() {
           </div>
         )}
 
-        {/* EDIT FORM */}
+        {/* EDIT FORM & BOTTOM ACTION BUTTONS */}
         <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-sm space-y-5">
           <div className="p-4 bg-slate-50 rounded-2xl space-y-2 text-xs font-bold text-slate-700 border">
             <div className="flex justify-between">
@@ -297,21 +327,43 @@ export default function BalnoraEditCustomerTransactionPage() {
               Note: Updating a transaction automatically records a reversal entry for the original transaction and creates a new corrected entry. Your audit history is safely preserved.
             </div>
 
-            <div className="flex gap-2 pt-2 border-t">
-              <button
-                type="button"
-                onClick={() => router.push(`/dashboard/balnora/customers/${customerId}`)}
-                className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving || !isEditable}
-                className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save Correction"}
-              </button>
+            {/* BOTTOM ACTION SECTION WITH THREE BUTTONS */}
+            <div className="pt-3 border-t space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="submit"
+                  disabled={saving || !isEditable}
+                  className="py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-1.5 text-xs"
+                >
+                  {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Pencil className="w-3.5 h-3.5" />} Edit Transaction
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleShareWhatsApp}
+                  className="py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-1.5 text-xs"
+                >
+                  <Share2 className="w-3.5 h-3.5" /> Share on WhatsApp
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleShareSms}
+                  className="py-3 bg-blue-600 hover:bg-blue-500 text-white font-black rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-1.5 text-xs"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" /> Share by SMS
+                </button>
+              </div>
+
+              <div className="flex pt-1">
+                <button
+                  type="button"
+                  onClick={() => router.push(`/dashboard/balnora/customers/${customerId}`)}
+                  className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer text-xs"
+                >
+                  Cancel / Return
+                </button>
+              </div>
             </div>
           </form>
         </div>
