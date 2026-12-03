@@ -346,58 +346,16 @@ export default function BalnoraCustomerDetailPage() {
         setErrorMsg("Failed to generate JPEG receipt image.");
         return;
       }
-      const base64Data = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const res = reader.result as string;
-          const base64 = res.includes(",") ? res.split(",")[1] : res;
-          resolve(base64);
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
+      const file = new File([blob], `Khata_Statement_${customer?.name || "Customer"}.jpg`, { type: "image/jpeg" });
 
-      const fileName = `khata-statement-${Date.now()}.jpg`;
-      let sharedNatively = false;
-
-      if (typeof window !== "undefined") {
-        try {
-          const { Filesystem, Directory } = await import("@capacitor/filesystem");
-          const { Share } = await import("@capacitor/share");
-
-          await Filesystem.writeFile({
-            path: fileName,
-            data: base64Data,
-            directory: Directory.Cache,
-          });
-
-          const uriResult = await Filesystem.getUri({
-            directory: Directory.Cache,
-            path: fileName,
-          });
-
-          await Share.share({
-            title: `Khata Statement - ${customer?.name}`,
-            text: `Hello ${customer?.name}, your current outstanding balance at ${business?.name} is ${money(currentBalance)}.`,
-            files: [uriResult.uri],
-          });
-          sharedNatively = true;
-        } catch (nativeErr) {
-          console.debug("Native capacitor share fallback:", nativeErr);
-        }
-      }
-
-      if (!sharedNatively) {
-        const file = new File([blob], fileName, { type: "image/jpeg" });
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({
-            files: [file],
-            title: `Khata Statement - ${customer?.name}`,
-            text: `Hello ${customer?.name}, your current outstanding balance at ${business?.name} is ${money(currentBalance)}.`,
-          });
-        } else {
-          setErrorMsg("Direct image file sharing is not supported on this device/browser.");
-        }
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `Khata Statement - ${customer?.name}`,
+          text: `Hello ${customer?.name}, your current outstanding balance at ${business?.name} is ${money(currentBalance)}.`,
+        });
+      } else {
+        setErrorMsg("Direct image file sharing is not supported on this device/browser.");
       }
     } catch (err: any) {
       if (err.name !== "AbortError") {
@@ -441,58 +399,15 @@ export default function BalnoraCustomerDetailPage() {
   const handleExecuteModalShare = async () => {
     if (!previewFile || !previewUrl) return;
     try {
-      const base64Data = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const res = reader.result as string;
-          const base64 = res.includes(",") ? res.split(",")[1] : res;
-          resolve(base64);
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(previewFile);
-      });
-
-      const fileName = `tweb-payment-${Date.now()}.jpg`;
-      let sharedNatively = false;
-
-      if (typeof window !== "undefined") {
-        try {
-          const { Filesystem, Directory } = await import("@capacitor/filesystem");
-          const { Share } = await import("@capacitor/share");
-
-          await Filesystem.writeFile({
-            path: fileName,
-            data: base64Data,
-            directory: Directory.Cache,
-          });
-
-          const uriResult = await Filesystem.getUri({
-            directory: Directory.Cache,
-            path: fileName,
-          });
-
-          await Share.share({
-            title: "TWEB Payment",
-            text: "Payment Receipt from TWEB",
-            files: [uriResult.uri],
-          });
-          sharedNatively = true;
-        } catch (nativeErr) {
-          console.debug("Native capacitor share fallback:", nativeErr);
-        }
-      }
-
-      if (!sharedNatively) {
-        if (navigator.canShare && navigator.canShare({ files: [previewFile] })) {
-          await navigator.share({
-            files: [previewFile],
-            title: "TWEB Payment",
-            text: "Payment Receipt from TWEB",
-          });
-        } else {
-          setErrorMsg("Direct image file sharing is not supported on this device/browser.");
-          return;
-        }
+      if (navigator.canShare && navigator.canShare({ files: [previewFile] })) {
+        await navigator.share({
+          files: [previewFile],
+          title: "TWEB Payment",
+          text: "Payment Receipt from TWEB",
+        });
+      } else {
+        setErrorMsg("Direct image file sharing is not supported on this device/browser.");
+        return;
       }
 
       if (previewUrl) URL.revokeObjectURL(previewUrl);
