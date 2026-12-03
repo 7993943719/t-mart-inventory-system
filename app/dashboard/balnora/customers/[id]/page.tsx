@@ -769,31 +769,31 @@ export default function BalnoraCustomerDetailPage() {
               <span>{money(Number(customer?.opening_balance || 0))}</span>
             </div>
 
-            <div className="pt-2 font-black text-slate-500 uppercase text-[10px] grid grid-cols-12 gap-2 px-1">
-              <span className="col-span-3">Date</span>
+            <div className="pt-2 font-black text-slate-500 uppercase text-[10px] grid grid-cols-12 gap-2 px-1 min-w-[580px]">
+              <span className="col-span-2">Date</span>
               <span className="col-span-2">Type</span>
               <span className="col-span-3">Notes</span>
               <span className="col-span-2 text-right">Amount</span>
-              <span className="col-span-2 text-center">Actions</span>
+              <span className="col-span-3 text-center">Actions</span>
             </div>
           </div>
         </div>
 
         {/* INDEPENDENT SCROLLABLE TRANSACTION ROWS */}
-        <div className="flex-1 min-h-0 overflow-y-auto bg-white rounded-b-3xl border-x border-b border-slate-200 shadow-sm px-4 sm:px-5 pb-6">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-auto bg-white rounded-b-3xl border-x border-b border-slate-200 shadow-sm px-4 sm:px-5 pb-6">
           {displayTransactions.length === 0 ? (
             <div className="p-12 text-center text-slate-400 text-xs font-bold">
               No active Khata transactions recorded for this customer yet.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 text-xs">
+            <div className="divide-y divide-slate-100 text-xs min-w-[580px]">
               {displayTransactions.map((t) => {
                 const isCredit = t.transaction_type === "CREDIT_GIVEN";
                 const isPayment = t.transaction_type === "PAYMENT_RECEIVED";
 
                 return (
                   <div key={t.id} className="py-3 grid grid-cols-12 gap-2 items-center px-1">
-                    <span className="col-span-3 text-slate-500 font-semibold text-[11px]">
+                    <span className="col-span-2 text-slate-500 font-semibold text-[11px]">
                       {new Date(t.transaction_date).toLocaleDateString("en-IN")}
                     </span>
 
@@ -810,26 +810,26 @@ export default function BalnoraCustomerDetailPage() {
                       {money(Number(t.amount))}
                     </span>
 
-                    <span className="col-span-2 text-center flex items-center justify-center gap-1">
+                    <span className="col-span-3 text-center flex items-center justify-center gap-1.5">
                       {/* WhatsApp Row Share */}
                       <button
                         type="button"
                         onClick={() => handlePrepareTxWhatsAppPreview(t)}
                         disabled={generatingTxId === t.id}
-                        className="p-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-600 transition cursor-pointer disabled:opacity-50"
+                        className="p-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 transition cursor-pointer disabled:opacity-50"
                         title="Share via WhatsApp"
                       >
                         {generatingTxId === t.id ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
                         ) : (
-                          <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z"/></svg>
+                          <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M12.04 2c-5.46 0-9.9 4.44-9.9 9.9 0 1.75.46 3.45 1.32 4.95L2 22l5.25-1.38c1.45.79 3.08 1.21 4.79 1.21 5.46 0 9.9-4.44 9.9-9.9S17.5 2 12.04 2zm5.74 14.16c-.24.67-1.38 1.28-1.9 1.36-.5.08-1.14.12-3.69-.87-1.41-.55-2.33-1.98-2.4-2.08-.07-.1-1.14-1.52-1.14-2.9 0-1.38.72-2.06.98-2.34.26-.28.57-.35.76-.35.19 0 .38 0 .54.01.18.01.42-.07.65.48.24.57.82 2.01.89 2.15.07.14.12.3.02.48-.1.18-.15.29-.3.47-.15.18-.32.4-.46.54-.15.15-.31.32-.13.63.18.31.8 1.32 1.72 2.14 1.18 1.05 2.18 1.38 2.49 1.54.31.16.5.14.68-.07.18-.21.78-.91.99-1.22.21-.31.42-.26.7-.16.28.1 1.78.84 2.08.99.3.15.5.23.57.35.07.12.07.7-.17 1.37z"/></svg>
                         )}
                       </button>
                       {/* SMS Row Share */}
                       <button
                         type="button"
                         onClick={() => handleShareTxSms(t)}
-                        className="p-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-600 transition cursor-pointer"
+                        className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 transition cursor-pointer"
                         title="Share via SMS"
                       >
                         <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
@@ -840,7 +840,7 @@ export default function BalnoraCustomerDetailPage() {
                           <button
                             type="button"
                             onClick={() => router.push(`/dashboard/balnora/customers/${customerId}/transactions/${t.id}/edit`)}
-                            className="p-1 text-slate-400 hover:text-indigo-600 transition cursor-pointer"
+                            className="p-1.5 text-slate-400 hover:text-indigo-600 transition cursor-pointer"
                             title="Edit Transaction"
                           >
                             <Pencil className="w-3.5 h-3.5" />
@@ -848,7 +848,7 @@ export default function BalnoraCustomerDetailPage() {
                           <button
                             type="button"
                             onClick={() => handleDeleteTx(t)}
-                            className="p-1 text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 transition cursor-pointer"
                             title="Delete Transaction"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
