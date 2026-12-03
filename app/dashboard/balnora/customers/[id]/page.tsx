@@ -365,16 +365,7 @@ export default function BalnoraCustomerDetailPage() {
           text: `Hello ${customer?.name}, your current outstanding balance at ${business?.name} is ${money(currentBalance)}.`,
         });
       } else {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `Khata_Statement_${customer?.name || "Customer"}.png`;
-        a.click();
-        URL.revokeObjectURL(url);
-
-        const text = encodeURIComponent(`Hello ${customer?.name}, your current outstanding balance at ${business?.name} is ${money(currentBalance)}. Please clear your dues.`);
-        const mobile = customer?.mobile ? customer.mobile.replace(/\D/g, "") : "";
-        window.open(`https://wa.me/${mobile}?text=${text}`, "_blank");
+        setErrorMsg("Direct image file sharing is not supported on this device/browser.");
       }
     } catch (err: any) {
       if (err.name !== "AbortError") {
@@ -401,7 +392,7 @@ export default function BalnoraCustomerDetailPage() {
         setGeneratingTxId(null);
         return;
       }
-      const file = new File([blob], `TWEB_Payment_${tx.id.slice(0, 8)}.png`, { type: "image/png" });
+      const file = new File([blob], `tweb-payment.png`, { type: "image/png" });
       const url = URL.createObjectURL(blob);
 
       setPreviewFile(file);
@@ -416,32 +407,30 @@ export default function BalnoraCustomerDetailPage() {
   };
 
   const handleExecuteModalShare = async () => {
-    if (!previewFile || !previewUrl) return;
+    if (!previewFile) return;
     try {
       if (navigator.canShare && navigator.canShare({ files: [previewFile] })) {
         await navigator.share({
           files: [previewFile],
           title: "TWEB Payment",
-          text: `Payment Receipt from ${business?.name}`,
+          text: "Payment Receipt from TWEB",
         });
       } else {
-        // Unsupported sharing: allow download/save
-        const a = document.createElement("a");
-        a.href = previewUrl;
-        a.download = previewFile.name;
-        a.click();
-        setSuccessMsg("Payment image downloaded successfully!");
-        setTimeout(() => setSuccessMsg(""), 3000);
+        // If file sharing is unsupported, show a clear error instead of downloading
+        setErrorMsg("Direct image file sharing is not supported on this device/browser.");
       }
       // Close preview modal and cleanup
-      URL.revokeObjectURL(previewUrl);
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
       setPreviewFile(null);
       setPreviewModalOpen(false);
     } catch (err: any) {
       if (err.name !== "AbortError") {
         console.error("Modal share error:", err);
-        setErrorMsg("Could not share image file.");
+        setErrorMsg(err.message || "Could not share image file.");
+      } else {
+        // User cancellation (AbortError) - handle without showing a false error
+        console.debug("User cancelled share.");
       }
     }
   };
