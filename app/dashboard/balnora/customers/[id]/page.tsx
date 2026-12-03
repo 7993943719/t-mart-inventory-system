@@ -6,6 +6,8 @@ import React, { useEffect, useState, useMemo } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { SharedDashboardLayout } from "@/components/layout/SharedDashboardLayout";
 import { createClient } from "@/lib/supabase/client";
+import { Share } from "@capacitor/share";
+import { Filesystem, Directory } from "@capacitor/filesystem";
 import {
   ArrowLeft,
   Loader2,
@@ -20,6 +22,8 @@ import {
   RotateCcw,
   Pencil,
   Trash2,
+  ArrowUpRight,
+  ArrowDownLeft,
 } from "lucide-react";
 
 function money(val: number) {
@@ -194,17 +198,12 @@ export default function BalnoraCustomerDetailPage() {
     });
   }, [transactions]);
 
-  const totalCreditGiven = useMemo(
-    () => displayTransactions.filter((t) => t.transaction_type === "CREDIT_GIVEN").reduce((s, t) => s + Number(t.amount || 0), 0),
-    [displayTransactions]
-  );
-
   const totalPaymentsReceived = useMemo(
     () => displayTransactions.filter((t) => t.transaction_type === "PAYMENT_RECEIVED").reduce((s, t) => s + Number(t.amount || 0), 0),
     [displayTransactions]
   );
 
-  // Canvas Image Generator for Individual Transaction Card
+  // Canvas JPEG Image Generator for Individual Transaction Card
   const generateTransactionCardBlob = async (tx: any): Promise<Blob | null> => {
     const canvas = document.createElement("canvas");
     canvas.width = 500;
@@ -214,7 +213,7 @@ export default function BalnoraCustomerDetailPage() {
 
     const isCredit = tx.transaction_type === "CREDIT_GIVEN";
 
-    // Background color
+    // Background color (Credit Given: Red, Payment Received: Green)
     ctx.fillStyle = isCredit ? "#FEE2E2" : "#DCFCE7";
     ctx.fillRect(0, 0, 500, 350);
 
@@ -257,11 +256,11 @@ export default function BalnoraCustomerDetailPage() {
     ctx.fillText("TWEB", 250, 315);
 
     return new Promise((resolve) => {
-      canvas.toBlob((blob) => resolve(blob), "image/png");
+      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.95);
     });
   };
 
-  // Canvas Image Generator for Balance Statement
+  // Canvas JPEG Image Generator for Balance Statement
   const generateBalanceReceiptBlob = async (): Promise<Blob | null> => {
     const canvas = document.createElement("canvas");
     canvas.width = 600;
@@ -311,41 +310,34 @@ export default function BalnoraCustomerDetailPage() {
     ctx.fillText(money(Number(customer?.opening_balance || 0)), 550, 250);
 
     ctx.textAlign = "left";
-    ctx.fillText("Total Credit Given:", 50, 285);
-    ctx.textAlign = "right";
-    ctx.fillStyle = "#dc2626";
-    ctx.fillText(money(totalCreditGiven), 550, 285);
-
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#334155";
-    ctx.fillText("Total Payments Received:", 50, 320);
+    ctx.fillText("Total Payments Received:", 50, 285);
     ctx.textAlign = "right";
     ctx.fillStyle = "#059669";
-    ctx.fillText(money(totalPaymentsReceived), 550, 320);
+    ctx.fillText(money(totalPaymentsReceived), 550, 285);
 
     ctx.strokeStyle = "#cbd5e1";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(50, 350);
-    ctx.lineTo(550, 350);
+    ctx.moveTo(50, 320);
+    ctx.lineTo(550, 320);
     ctx.stroke();
 
     ctx.textAlign = "left";
     ctx.fillStyle = "#0f172a";
     ctx.font = "bold 18px sans-serif";
-    ctx.fillText("Current Balance Due:", 50, 395);
+    ctx.fillText("Current Balance Due:", 50, 375);
     ctx.textAlign = "right";
     ctx.font = "bold 22px sans-serif";
     ctx.fillStyle = currentBalance > 0 ? "#dc2626" : "#059669";
-    ctx.fillText(money(currentBalance), 550, 395);
+    ctx.fillText(money(currentBalance), 550, 375);
 
     ctx.textAlign = "center";
     ctx.fillStyle = "#94a3b8";
     ctx.font = "11px sans-serif";
-    ctx.fillText("Powered by TWEB Business Management Platform", 300, 460);
+    ctx.fillText("Powered by TWEB Business Management Platform", 300, 440);
 
     return new Promise((resolve) => {
-      canvas.toBlob((blob) => resolve(blob), "image/png");
+      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.95);
     });
   };
 
@@ -353,20 +345,37 @@ export default function BalnoraCustomerDetailPage() {
     try {
       const blob = await generateBalanceReceiptBlob();
       if (!blob) {
-        setErrorMsg("Failed to generate PNG receipt image.");
+        setErrorMsg("Failed to generate JPEG receipt image.");
         return;
       }
-      const file = new File([blob], `Khata_Statement_${customer?.name || "Customer"}.png`, { type: "image/png" });
+      const base64Data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const res = reader.result as string;
+          const base64 = res.includes(",") ? res.split(",")[1] : res;
+          resolve(base64);
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
 
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          files: [file],
-          title: `Khata Statement - ${customer?.name}`,
-          text: `Hello ${customer?.name}, your current outstanding balance at ${business?.name} is ${money(currentBalance)}.`,
-        });
-      } else {
-        setErrorMsg("Direct image file sharing is not supported on this device/browser.");
-      }
+      const fileName = `khata-statement-${Date.now()}.jpg`;
+      await Filesystem.writeFile({
+        path: fileName,
+        data: base64Data,
+        directory: Directory.Cache,
+      });
+
+      const uriResult = await Filesystem.getUri({
+        directory: Directory.Cache,
+        path: fileName,
+      });
+
+      await Share.share({
+        title: `Khata Statement - ${customer?.name}`,
+        text: `Hello ${customer?.name}, your current outstanding balance at ${business?.name} is ${money(currentBalance)}.`,
+        files: [uriResult.uri],
+      });
     } catch (err: any) {
       if (err.name !== "AbortError") {
         console.error("WhatsApp share error:", err);
@@ -381,18 +390,18 @@ export default function BalnoraCustomerDetailPage() {
     window.location.href = `sms:${mobile}?body=${text}`;
   };
 
-  // Workflow: Click WhatsApp logo -> generate PNG -> show preview modal -> User taps Share on WhatsApp
+  // Workflow: Click WhatsApp logo -> generate JPEG -> show preview modal -> User taps Share on WhatsApp
   const handlePrepareTxWhatsAppPreview = async (tx: any) => {
     setGeneratingTxId(tx.id);
     setErrorMsg("");
     try {
       const blob = await generateTransactionCardBlob(tx);
       if (!blob) {
-        setErrorMsg("Failed to generate transaction PNG image.");
+        setErrorMsg("Failed to generate transaction JPEG image.");
         setGeneratingTxId(null);
         return;
       }
-      const file = new File([blob], `tweb-payment.png`, { type: "image/png" });
+      const file = new File([blob], `tweb-payment.jpg`, { type: "image/jpeg" });
       const url = URL.createObjectURL(blob);
 
       setPreviewFile(file);
@@ -407,29 +416,62 @@ export default function BalnoraCustomerDetailPage() {
   };
 
   const handleExecuteModalShare = async () => {
-    if (!previewFile) return;
+    if (!previewFile || !previewUrl) return;
     try {
-      if (navigator.canShare && navigator.canShare({ files: [previewFile] })) {
-        await navigator.share({
-          files: [previewFile],
-          title: "TWEB Payment",
-          text: "Payment Receipt from TWEB",
-        });
-      } else {
-        // If file sharing is unsupported, show a clear error instead of downloading
-        setErrorMsg("Direct image file sharing is not supported on this device/browser.");
-      }
-      // Close preview modal and cleanup
+      const base64Data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const res = reader.result as string;
+          const base64 = res.includes(",") ? res.split(",")[1] : res;
+          resolve(base64);
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(previewFile);
+      });
+
+      const fileName = `tweb-payment-${Date.now()}.jpg`;
+      await Filesystem.writeFile({
+        path: fileName,
+        data: base64Data,
+        directory: Directory.Cache,
+      });
+
+      const uriResult = await Filesystem.getUri({
+        directory: Directory.Cache,
+        path: fileName,
+      });
+
+      await Share.share({
+        title: "TWEB Payment",
+        text: "Payment Receipt from TWEB",
+        files: [uriResult.uri],
+      });
+
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
       setPreviewFile(null);
       setPreviewModalOpen(false);
     } catch (err: any) {
       if (err.name !== "AbortError") {
-        console.error("Modal share error:", err);
-        setErrorMsg(err.message || "Could not share image file.");
+        console.error("Native share error:", err);
+        try {
+          if (navigator.canShare && navigator.canShare({ files: [previewFile] })) {
+            await navigator.share({
+              files: [previewFile],
+              title: "TWEB Payment",
+              text: "Payment Receipt from TWEB",
+            });
+            if (previewUrl) URL.revokeObjectURL(previewUrl);
+            setPreviewUrl(null);
+            setPreviewFile(null);
+            setPreviewModalOpen(false);
+            return;
+          }
+        } catch (webShareErr: any) {
+          if (webShareErr.name === "AbortError") return;
+        }
+        setErrorMsg(err.message || "Direct image file sharing is not supported on this device/browser.");
       } else {
-        // User cancellation (AbortError) - handle without showing a false error
         console.debug("User cancelled share.");
       }
     }
@@ -519,6 +561,43 @@ export default function BalnoraCustomerDetailPage() {
     } catch (err: any) {
       console.error("Archive customer error:", err);
       setErrorMsg(err.message || "Failed to archive customer.");
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteCustomer = async () => {
+    const isAdminOrOwner = role === "OWNER" || role === "ADMIN" || role === "SECOND_ADMIN";
+    if (!isAdminOrOwner) {
+      setErrorMsg("Only Owners or Admins can delete customer accounts.");
+      return;
+    }
+
+    if (transactions.length > 0) {
+      alert("This customer has existing transaction history. Permanent deletion is restricted by database security and foreign-key constraints. Please use 'Archive Customer' instead.");
+      return;
+    }
+
+    if (!confirm(`WARNING: Are you sure you want to permanently delete customer "${customer.name}"? This action cannot be undone.`)) return;
+
+    setLoading(true);
+    setErrorMsg("");
+
+    try {
+      const { error } = await supabase
+        .from("balnora_customers")
+        .delete()
+        .eq("id", customer.id)
+        .eq("business_id", business.id);
+
+      if (error) throw new Error(error.message);
+
+      setSuccessMsg("Customer deleted successfully!");
+      setTimeout(() => {
+        router.push("/dashboard/balnora");
+      }, 1200);
+    } catch (err: any) {
+      console.error("Delete customer error:", err);
+      setErrorMsg(err.message || "Failed to delete customer. If transactions exist, please archive the customer instead.");
       setLoading(false);
     }
   };
@@ -629,192 +708,158 @@ export default function BalnoraCustomerDetailPage() {
 
   return (
     <SharedDashboardLayout businessName={business?.name || "TWEB"} pageTitle="Customer Khata Statement" role={role}>
-      <div className="space-y-6 max-w-5xl mx-auto">
-        {/* HEADER BAR */}
-        <div className="flex justify-between items-center flex-wrap gap-3 bg-white p-5 rounded-3xl border border-slate-200 shadow-sm">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => router.push("/dashboard/balnora")}
-              className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <div>
-              <h1 className="text-lg font-black text-slate-900 flex items-center gap-2">
-                <Users className="w-5 h-5 text-indigo-600" /> {customer?.name}
-                {customer?.is_archived && <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black">ARCHIVED</span>}
-              </h1>
-              <div className="flex items-center gap-3 text-xs text-slate-500 mt-0.5">
-                {customer?.mobile && <span className="flex items-center gap-1"><Phone className="w-3 h-3 text-slate-400" /> {customer.mobile}</span>}
-                {customer?.address && <span className="flex items-center gap-1"><MapPin className="w-3 h-3 text-slate-400" /> {customer.address}</span>}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {!customer?.is_archived && (
-              <>
-                <button
-                  onClick={() => {
-                    setTxType("CREDIT_GIVEN");
-                    setTxModalOpen(true);
-                  }}
-                  className="px-4 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs rounded-xl shadow-md transition cursor-pointer flex items-center gap-1.5"
-                >
-                  <Plus className="w-4 h-4" /> Give Credit
-                </button>
-
-                <button
-                  onClick={() => {
-                    setTxType("PAYMENT_RECEIVED");
-                    setTxModalOpen(true);
-                  }}
-                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs rounded-xl shadow-md transition cursor-pointer flex items-center gap-1.5"
-                >
-                  <Plus className="w-4 h-4" /> Receive Payment
-                </button>
-              </>
-            )}
-
-            <button
-              onClick={() => setEditModalOpen(true)}
-              className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs rounded-xl transition cursor-pointer flex items-center gap-1.5"
-              title="Edit Profile"
-            >
-              <Pencil className="w-3.5 h-3.5" /> Edit Profile
-            </button>
-
-            {isAdminOrOwner && !customer?.is_archived && (
+      <div className="flex flex-col h-[calc(100vh-100px)] min-h-[550px] overflow-hidden space-y-4 max-w-4xl mx-auto w-full">
+        {/* TOP FIXED SECTION (Customer Profile Header & Balance Summary Cards) */}
+        <div className="shrink-0 space-y-4 px-1">
+          {/* HEADER BAR */}
+          <div className="flex justify-between items-center flex-wrap gap-3 bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-sm">
+            <div className="flex items-center gap-3">
               <button
-                onClick={handleArchiveCustomer}
-                className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold text-xs rounded-xl transition cursor-pointer flex items-center gap-1.5 border border-rose-200"
-                title="Archive Customer"
+                onClick={() => router.push("/dashboard/balnora")}
+                className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl transition cursor-pointer"
               >
-                <Trash2 className="w-3.5 h-3.5" /> Archive Customer
+                <ArrowLeft className="w-4 h-4" />
               </button>
-            )}
-
-            <button
-              onClick={() => window.print()}
-              className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
-              title="Print Ledger Statement"
-            >
-              <Printer className="w-4.5 h-4.5" />
-            </button>
-          </div>
-        </div>
-
-        {errorMsg && (
-          <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl text-xs font-bold flex justify-between items-center">
-            <span>{errorMsg}</span>
-            <button onClick={() => setErrorMsg("")}><X className="w-4 h-4" /></button>
-          </div>
-        )}
-
-        {successMsg && (
-          <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl text-xs font-bold flex justify-between items-center">
-            <span>{successMsg}</span>
-            <button onClick={() => setSuccessMsg("")}><X className="w-4 h-4" /></button>
-          </div>
-        )}
-
-        {/* FINANCIAL SUMMARY CARDS */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm space-y-1 relative">
-            <div className="flex justify-between items-start">
-              <p className="text-xs font-bold text-slate-500">Current Balance Due</p>
-              <div className="flex items-center gap-1">
-                {/* WhatsApp Logo Button */}
-                <button
-                  type="button"
-                  onClick={handleShareBalanceWhatsApp}
-                  className="p-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 transition cursor-pointer"
-                  title="Share Balance via WhatsApp"
-                >
-                  <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z"/></svg>
-                </button>
-                {/* SMS Logo Button */}
-                <button
-                  type="button"
-                  onClick={handleShareBalanceSms}
-                  className="p-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 transition cursor-pointer"
-                  title="Share Balance via SMS"
-                >
-                  <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
-                </button>
+              <div>
+                <h1 className="text-base sm:text-lg font-black text-slate-900 flex items-center gap-2">
+                  <Users className="w-5 h-5 text-indigo-600" /> {customer?.name}
+                  {customer?.is_archived && <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black">ARCHIVED</span>}
+                </h1>
+                <div className="flex items-center gap-3 text-xs text-slate-500 mt-0.5">
+                  {customer?.mobile && <span className="flex items-center gap-1"><Phone className="w-3 h-3 text-slate-400" /> {customer.mobile}</span>}
+                  {customer?.address && <span className="flex items-center gap-1"><MapPin className="w-3 h-3 text-slate-400" /> {customer.address}</span>}
+                </div>
               </div>
             </div>
-            <p className={`text-2xl font-black ${currentBalance > 0 ? "text-rose-600" : "text-emerald-600"}`}>
-              {money(currentBalance)}
-            </p>
-            <p className="text-[11px] text-slate-400 font-semibold">
-              {currentBalance > 0 ? "Outstanding from customer" : currentBalance < 0 ? "Advance balance" : "Fully settled"}
-            </p>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                onClick={() => setEditModalOpen(true)}
+                className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                title="Edit Profile"
+              >
+                <Pencil className="w-3.5 h-3.5" /> Edit Profile
+              </button>
+
+              <button
+                onClick={() => window.print()}
+                className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition cursor-pointer"
+                title="Print Ledger Statement"
+              >
+                <Printer className="w-4.5 h-4.5" />
+              </button>
+            </div>
           </div>
 
-          <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm space-y-1">
-            <p className="text-xs font-bold text-slate-500">Total Active Credit Given</p>
-            <p className="text-2xl font-black text-rose-600">{money(totalCreditGiven)}</p>
-            <p className="text-[11px] text-slate-400 font-semibold">Active period credit</p>
+          {errorMsg && (
+            <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-2xl text-xs font-bold flex justify-between items-center">
+              <span>{errorMsg}</span>
+              <button onClick={() => setErrorMsg("")}><X className="w-4 h-4" /></button>
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl text-xs font-bold flex justify-between items-center">
+              <span>{successMsg}</span>
+              <button onClick={() => setSuccessMsg("")}><X className="w-4 h-4" /></button>
+            </div>
+          )}
+
+          {/* BALANCE SUMMARY CARDS (2 cards side by side) */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-sm space-y-1 relative">
+              <div className="flex justify-between items-start">
+                <p className="text-xs font-bold text-slate-500">Current Balance Due</p>
+                <div className="flex items-center gap-1">
+                  {/* WhatsApp Logo Button */}
+                  <button
+                    type="button"
+                    onClick={handleShareBalanceWhatsApp}
+                    className="p-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 transition cursor-pointer"
+                    title="Share Balance via WhatsApp"
+                  >
+                    <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z"/></svg>
+                  </button>
+                  {/* SMS Logo Button */}
+                  <button
+                    type="button"
+                    onClick={handleShareBalanceSms}
+                    className="p-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 transition cursor-pointer"
+                    title="Share Balance via SMS"
+                  >
+                    <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
+                  </button>
+                </div>
+              </div>
+              <p className={`text-xl sm:text-2xl font-black ${currentBalance > 0 ? "text-rose-600" : "text-emerald-600"}`}>
+                {money(currentBalance)}
+              </p>
+              <p className="text-[11px] text-slate-400 font-semibold truncate">
+                {currentBalance > 0 ? "Outstanding" : currentBalance < 0 ? "Advance" : "Settled"}
+              </p>
+            </div>
+
+            <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-sm space-y-1">
+              <p className="text-xs font-bold text-slate-500">Total Payments Received</p>
+              <p className="text-xl sm:text-2xl font-black text-emerald-600">{money(totalPaymentsReceived)}</p>
+              <p className="text-[11px] text-slate-400 font-semibold truncate">Received total</p>
+            </div>
           </div>
 
-          <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm space-y-1">
-            <p className="text-xs font-bold text-slate-500">Total Active Payments Received</p>
-            <p className="text-2xl font-black text-emerald-600">{money(totalPaymentsReceived)}</p>
-            <p className="text-[11px] text-slate-400 font-semibold">Active period payments</p>
+          {/* TRANSACTION HISTORY FIXED PANEL HEADER */}
+          <div className="bg-white rounded-t-3xl border-x border-t border-slate-200 shadow-sm p-4 sm:p-5 space-y-2">
+            <div className="flex justify-between items-center">
+              <h2 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2">
+                <FileText className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-600" /> Transaction History
+              </h2>
+              <span className="text-[11px] font-extrabold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">
+                {displayTransactions.length} Entries
+              </span>
+            </div>
+
+            <div className="p-2.5 bg-slate-50 rounded-xl flex justify-between items-center text-xs font-bold text-slate-700">
+              <span>Opening Balance</span>
+              <span>{money(Number(customer?.opening_balance || 0))}</span>
+            </div>
+
+            <div className="pt-2 font-black text-slate-500 uppercase text-[10px] grid grid-cols-12 gap-2 px-1">
+              <span className="col-span-3">Date</span>
+              <span className="col-span-2">Type</span>
+              <span className="col-span-3">Notes</span>
+              <span className="col-span-2 text-right">Amount</span>
+              <span className="col-span-2 text-center">Actions</span>
+            </div>
           </div>
         </div>
 
-        {/* LEDGER STATEMENT TRANSACTIONS TABLE */}
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden space-y-3 p-6">
-          <div className="flex justify-between items-center border-b pb-3">
-            <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
-              <FileText className="w-5 h-5 text-indigo-600" /> Transaction History & Statement
-            </h2>
-            <span className="text-xs font-extrabold text-slate-500 bg-slate-100 px-3 py-1 rounded-full">
-              {displayTransactions.length} Active Transactions
-            </span>
-          </div>
-
-          <div className="p-3 bg-slate-50 rounded-2xl flex justify-between items-center text-xs font-extrabold text-slate-700">
-            <span>Opening Balance</span>
-            <span>{money(Number(customer?.opening_balance || 0))}</span>
-          </div>
-
+        {/* INDEPENDENT SCROLLABLE TRANSACTION ROWS */}
+        <div className="flex-1 min-h-0 overflow-y-auto bg-white rounded-b-3xl border-x border-b border-slate-200 shadow-sm px-4 sm:px-5 pb-6">
           {displayTransactions.length === 0 ? (
             <div className="p-12 text-center text-slate-400 text-xs font-bold">
               No active Khata transactions recorded for this customer yet.
             </div>
           ) : (
             <div className="divide-y divide-slate-100 text-xs">
-              <div className="py-2.5 font-black text-slate-500 uppercase text-[10px] grid grid-cols-12 gap-2 px-2">
-                <span className="col-span-3">Date & Time</span>
-                <span className="col-span-2">Type</span>
-                <span className="col-span-3">Notes</span>
-                <span className="col-span-2 text-right">Amount (₹)</span>
-                <span className="col-span-2 text-center">Actions</span>
-              </div>
-
               {displayTransactions.map((t) => {
                 const isCredit = t.transaction_type === "CREDIT_GIVEN";
                 const isPayment = t.transaction_type === "PAYMENT_RECEIVED";
 
                 return (
-                  <div key={t.id} className="py-3.5 grid grid-cols-12 gap-2 items-center px-2">
+                  <div key={t.id} className="py-3 grid grid-cols-12 gap-2 items-center px-1">
                     <span className="col-span-3 text-slate-500 font-semibold text-[11px]">
-                      {new Date(t.transaction_date).toLocaleString("en-IN")}
+                      {new Date(t.transaction_date).toLocaleDateString("en-IN")}
                     </span>
 
                     <span className="col-span-2 font-extrabold flex items-center gap-1.5">
-                      {isCredit && <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 text-[10px]">CREDIT</span>}
-                      {isPayment && <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[10px]">PAYMENT</span>}
+                      {isCredit && <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 text-[9px]">CREDIT</span>}
+                      {isPayment && <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[9px]">PAYMENT</span>}
                     </span>
 
                     <span className="col-span-3 text-slate-700 font-medium truncate">
                       {t.notes || "—"}
                     </span>
 
-                    <span className={`col-span-2 text-right font-black text-sm ${isCredit ? 'text-rose-600' : isPayment ? 'text-emerald-600' : 'text-slate-600'}`}>
+                    <span className={`col-span-2 text-right font-black text-xs ${isCredit ? 'text-rose-600' : isPayment ? 'text-emerald-600' : 'text-slate-600'}`}>
                       {money(Number(t.amount))}
                     </span>
 
@@ -871,6 +916,31 @@ export default function BalnoraCustomerDetailPage() {
           )}
         </div>
 
+        {/* BOTTOM FIXED ACTION BUTTONS */}
+        {!customer?.is_archived && (
+          <div className="shrink-0 bg-white pt-3 pb-2 border-t border-slate-200 shadow-lg grid grid-cols-2 gap-3 z-20">
+            <button
+              onClick={() => {
+                setTxType("CREDIT_GIVEN");
+                setTxModalOpen(true);
+              }}
+              className="py-3.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black rounded-2xl shadow-md transition cursor-pointer flex items-center justify-center gap-2 text-xs uppercase tracking-wider"
+            >
+              <ArrowUpRight className="w-4 h-4" /> Give Credit
+            </button>
+
+            <button
+              onClick={() => {
+                setTxType("PAYMENT_RECEIVED");
+                setTxModalOpen(true);
+              }}
+              className="py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-2xl shadow-md transition cursor-pointer flex items-center justify-center gap-2 text-xs uppercase tracking-wider"
+            >
+              <ArrowDownLeft className="w-4 h-4" /> Receive Payment
+            </button>
+          </div>
+        )}
+
         {/* WHATSAPP PAYMENT IMAGE PREVIEW MODAL */}
         {previewModalOpen && (
           <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -915,7 +985,7 @@ export default function BalnoraCustomerDetailPage() {
                 <button onClick={() => setEditModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X className="w-5 h-5" /></button>
               </div>
 
-              <form onSubmit={handleSaveProfile} className="space-y-4 text-xs font-bold text-slate-700">
+              <div className="space-y-4 text-xs font-bold text-slate-700">
                 <div>
                   <label className="block mb-1">Customer Name *</label>
                   <input
@@ -959,12 +1029,39 @@ export default function BalnoraCustomerDetailPage() {
                 </div>
 
                 <div className="flex gap-2 pt-2 border-t">
-                  <button type="button" onClick={() => setEditModalOpen(false)} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl cursor-pointer">Cancel</button>
-                  <button type="submit" disabled={savingProfile} className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-1.5">
-                    {savingProfile ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save Changes"}
+                  <button
+                    type="button"
+                    onClick={handleSaveProfile}
+                    disabled={savingProfile}
+                    className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    {savingProfile ? <Loader2 className="w-4 h-4 animate-spin" /> : "Update Profile"}
                   </button>
+                  <button type="button" onClick={() => setEditModalOpen(false)} className="px-4 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl cursor-pointer">Cancel</button>
                 </div>
-              </form>
+
+                {/* ARCHIVE AND DELETE CUSTOMER BUTTONS */}
+                <div className="grid grid-cols-2 gap-2 pt-3 border-t">
+                  {isAdminOrOwner && !customer?.is_archived && (
+                    <button
+                      type="button"
+                      onClick={handleArchiveCustomer}
+                      className="py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl font-extrabold text-[11px] transition cursor-pointer flex items-center justify-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Archive Customer
+                    </button>
+                  )}
+                  {isAdminOrOwner && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteCustomer}
+                      className="py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl font-extrabold text-[11px] transition cursor-pointer flex items-center justify-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete Customer
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         )}
