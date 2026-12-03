@@ -493,8 +493,8 @@ export default function BalnoraCustomerDetailPage() {
 
   return (
     <SharedDashboardLayout businessName={business?.name || "TWEB"} pageTitle="Customer Khata Statement" role={role}>
-      <div className="flex flex-col h-[calc(100vh-75px)] min-h-[500px] overflow-hidden space-y-2.5 max-w-4xl mx-auto w-full px-2 sm:px-0">
-        {/* TOP FIXED SECTION (Compact Customer Profile Header & Compact Balance Summary Cards) */}
+      <div className="flex flex-col h-[calc(100vh-80px)] min-h-[500px] overflow-hidden space-y-2.5 max-w-4xl mx-auto w-full px-2 sm:px-0">
+        {/* TOP FIXED SECTION (Customer Profile Header & Balance Summary Cards & Transaction Header) */}
         <div className="shrink-0 space-y-2 px-0.5">
           {/* COMPACT HEADER BAR */}
           <div className="flex justify-between items-center flex-wrap gap-2 bg-white p-3 rounded-2xl border border-slate-200 shadow-xs">
@@ -572,7 +572,7 @@ export default function BalnoraCustomerDetailPage() {
                     className="p-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 transition cursor-pointer"
                     title="Share Balance via SMS"
                   >
-                    <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
+                    <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
                   </button>
                 </div>
               </div>
@@ -616,7 +616,7 @@ export default function BalnoraCustomerDetailPage() {
         </div>
 
         {/* LARGE INDEPENDENT SCROLLABLE TRANSACTION ROWS (3 Columns, No Horizontal Scroll, Vertical Only) */}
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden bg-white rounded-b-2xl border-x border-b border-slate-200 shadow-xs px-3 pb-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y bg-white rounded-b-2xl border-x border-b border-slate-200 shadow-xs px-3 pb-4">
           {displayTransactions.length === 0 ? (
             <div className="p-12 text-center text-slate-400 text-xs font-bold">
               No active Khata transactions recorded for this customer yet.
