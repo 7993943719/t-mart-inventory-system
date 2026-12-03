@@ -374,7 +374,10 @@ export default function BalnoraCustomerDetailPage() {
   const handleShareBalanceWhatsApp = async () => {
     try {
       const blob = await generateBalanceReceiptBlob();
-      if (!blob) throw new Error("Failed to generate receipt image.");
+      if (!blob) {
+        setErrorMsg("Failed to generate PNG receipt image.");
+        return;
+      }
       const file = new File([blob], `Khata_Statement_${customer?.name || "Customer"}.png`, { type: "image/png" });
 
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -387,7 +390,7 @@ export default function BalnoraCustomerDetailPage() {
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `Khata_Statement_${customer?.name}.png`;
+        a.download = `Khata_Statement_${customer?.name || "Customer"}.png`;
         a.click();
         URL.revokeObjectURL(url);
 
@@ -398,7 +401,7 @@ export default function BalnoraCustomerDetailPage() {
     } catch (err: any) {
       if (err.name !== "AbortError") {
         console.error("WhatsApp share error:", err);
-        setErrorMsg("Could not share via WhatsApp.");
+        setErrorMsg(err.message || "Could not share balance receipt via WhatsApp.");
       }
     }
   };
@@ -412,7 +415,10 @@ export default function BalnoraCustomerDetailPage() {
   const handleShareTxWhatsApp = async (tx: any) => {
     try {
       const blob = await generateTransactionReceiptBlob(tx);
-      if (!blob) throw new Error("Failed to generate transaction receipt image.");
+      if (!blob) {
+        setErrorMsg("Failed to generate transaction PNG receipt image.");
+        return;
+      }
       const file = new File([blob], `Transaction_Receipt_${tx.id.slice(0, 8)}.png`, { type: "image/png" });
 
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -436,7 +442,7 @@ export default function BalnoraCustomerDetailPage() {
     } catch (err: any) {
       if (err.name !== "AbortError") {
         console.error("WhatsApp transaction share error:", err);
-        setErrorMsg("Could not share transaction via WhatsApp.");
+        setErrorMsg(err.message || "Could not share transaction receipt via WhatsApp.");
       }
     }
   };
