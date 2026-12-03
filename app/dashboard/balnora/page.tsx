@@ -1,3 +1,4 @@
+
 "use client";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +17,7 @@ type Party = {
   name: string;
   mobile?: string | null;
   opening_balance?: number | string | null;
+  is_archived?: boolean | null;
 };
 
 function money(value: number) {
@@ -190,6 +192,7 @@ export default function BalnoraKhataHomePage() {
 
         if (active) {
           const errText = e?.message || "";
+
           if (errText.includes("is_archived") || errText.includes("does not exist")) {
             setError(
               "Database schema update required: The 'is_archived' column is missing in production database. Please apply Migration 119."
@@ -213,20 +216,24 @@ export default function BalnoraKhataHomePage() {
     };
   }, [supabase, router]);
 
-  const query = search.trim().toLowerCase();
+  // Only active, non-archived customers are included.
+  const activeCustomers = useMemo(
+    () => customers.filter((customer) => !customer.is_archived),
+    [customers]
+  );
 
   const visibleCustomers = useMemo(
     () =>
-      customers.filter((p: any) => {
-        if (p.is_archived) return false;
+      activeCustomers.filter((p) => {
         const q = search.trim().toLowerCase();
+
         return (
           !q ||
           p.name.toLowerCase().includes(q) ||
           (p.mobile || "").includes(q)
         );
       }),
-    [customers, search]
+    [activeCustomers, search]
   );
 
   const availableYears = useMemo(() => {
@@ -307,30 +314,44 @@ export default function BalnoraKhataHomePage() {
     customDate,
   ]);
 
-  const totalCustomerDue = useMemo(
-    () =>
-      customers.reduce(
-        (sum, customer) =>
-          sum +
-          Math.max(
-            0,
-            getBalance(customer, transactions)
-          ),
-        0
-      ),
-    [customers, transactions]
+  // Only transactions belonging to active customers count in summary cards.
+  const activeCustomerIds = useMemo(
+    () => new Set(activeCustomers.map((customer) => customer.id)),
+    [activeCustomers]
   );
 
-  const totalCreditGiven = filteredTransactions
+  const activeCustomerTransactions = useMemo(
+    () =>
+      filteredTransactions.filter(
+        (tx) =>
+          tx.party_type === "CUSTOMER" &&
+          activeCustomerIds.has(tx.party_id)
+      ),
+    [filteredTransactions, activeCustomerIds]
+  );
+
+  const totalCustomerDue = useMemo(
+    () =>
+      activeCustomers.reduce(
+        (sum, customer) =>
+          sum + Math.max(0, getBalance(customer, transactions)),
+        0
+      ),
+    [activeCustomers, transactions]
+  );
+
+  const totalCreditGiven = activeCustomerTransactions
     .filter(
-      (tx) => tx.transaction_type === "CREDIT_GIVEN" || tx.transaction_type === "CORRECTION"
+      (tx) =>
+        tx.transaction_type === "CREDIT_GIVEN" ||
+        tx.transaction_type === "CORRECTION"
     )
     .reduce(
       (sum, tx) => sum + Number(tx.amount || 0),
       0
     );
 
-  const totalPaymentsReceived = filteredTransactions
+  const totalPaymentsReceived = activeCustomerTransactions
     .filter(
       (tx) => tx.transaction_type === "PAYMENT_RECEIVED"
     )
@@ -345,6 +366,7 @@ export default function BalnoraKhataHomePage() {
         .filter((t) => t.transaction_type === "REVERSAL" && t.reference_id)
         .map((t) => t.reference_id)
     );
+
     return transactions
       .filter(
         (tx) =>
@@ -425,9 +447,7 @@ export default function BalnoraKhataHomePage() {
             <div className="mt-1 text-[11px] text-slate-400">
               Last transaction:{" "}
               {lastTransaction
-                ? new Date(
-                    lastTransaction
-                  ).toLocaleDateString("en-IN")
+                ? new Date(lastTransaction).toLocaleDateString("en-IN")
                 : "No transactions yet"}
             </div>
           </div>
