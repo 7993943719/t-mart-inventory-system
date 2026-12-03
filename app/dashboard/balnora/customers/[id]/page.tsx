@@ -493,9 +493,9 @@ export default function BalnoraCustomerDetailPage() {
 
   return (
     <SharedDashboardLayout businessName={business?.name || "TWEB"} pageTitle="Customer Khata Statement" role={role}>
-      <div className="flex flex-col h-[calc(100vh-80px)] min-h-[500px] overflow-hidden space-y-2.5 max-w-4xl mx-auto w-full px-2 sm:px-0">
-        {/* TOP FIXED SECTION (Customer Profile Header & Balance Summary Cards & Transaction Header) */}
-        <div className="shrink-0 space-y-2 px-0.5">
+      <div className="flex flex-col space-y-3 max-w-4xl mx-auto w-full px-2 sm:px-0 pb-20">
+        {/* TOP COMPACT SECTION (Customer Profile Header & Balance Summary Cards) */}
+        <div className="space-y-3 px-0.5">
           {/* COMPACT HEADER BAR */}
           <div className="flex justify-between items-center flex-wrap gap-2 bg-white p-3 rounded-2xl border border-slate-200 shadow-xs">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -615,8 +615,8 @@ export default function BalnoraCustomerDetailPage() {
           </div>
         </div>
 
-        {/* LARGE INDEPENDENT SCROLLABLE TRANSACTION ROWS (3 Columns, No Horizontal Scroll, Vertical Only) */}
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y bg-white rounded-b-2xl border-x border-b border-slate-200 shadow-xs px-3 pb-4">
+        {/* BOUNDED SCROLLABLE TRANSACTION ROWS (Max height ~300-360px with independent vertical scrolling) */}
+        <div className="max-h-[300px] sm:max-h-[360px] overflow-y-auto overflow-x-hidden overscroll-contain touch-pan-y bg-white rounded-b-2xl border-x border-b border-slate-200 shadow-xs px-3 pb-2">
           {displayTransactions.length === 0 ? (
             <div className="p-12 text-center text-slate-400 text-xs font-bold">
               No active Khata transactions recorded for this customer yet.
@@ -654,13 +654,13 @@ export default function BalnoraCustomerDetailPage() {
 
         {/* BOTTOM FIXED ACTION BUTTONS */}
         {!customer?.is_archived && (
-          <div className="shrink-0 bg-white pt-2.5 pb-2 border-t border-slate-200 shadow-lg grid grid-cols-2 gap-2.5 z-20">
+          <div className="fixed bottom-0 left-0 right-0 bg-white pt-2.5 pb-3 px-3 sm:px-6 border-t border-slate-200 shadow-lg grid grid-cols-2 gap-3 z-30 max-w-4xl mx-auto">
             <button
               onClick={() => {
                 setTxType("CREDIT_GIVEN");
                 setTxModalOpen(true);
               }}
-              className="py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-black rounded-2xl shadow-md transition cursor-pointer flex items-center justify-center gap-2 text-xs uppercase tracking-wider"
+              className="py-3.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black rounded-2xl shadow-md transition cursor-pointer flex items-center justify-center gap-2 text-xs uppercase tracking-wider"
             >
               <ArrowUpRight className="w-4 h-4" /> Give Credit
             </button>
@@ -670,7 +670,7 @@ export default function BalnoraCustomerDetailPage() {
                 setTxType("PAYMENT_RECEIVED");
                 setTxModalOpen(true);
               }}
-              className="py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-2xl shadow-md transition cursor-pointer flex items-center justify-center gap-2 text-xs uppercase tracking-wider"
+              className="py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-2xl shadow-md transition cursor-pointer flex items-center justify-center gap-2 text-xs uppercase tracking-wider"
             >
               <ArrowDownLeft className="w-4 h-4" /> Receive Payment
             </button>
@@ -763,57 +763,6 @@ export default function BalnoraCustomerDetailPage() {
                   )}
                 </div>
               </div>
-            </div>
-          </div>
-        )}
-
-        {/* TRANSACTION MODAL */}
-        {txModalOpen && (
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-200 space-y-5">
-              <div className="flex justify-between items-center border-b pb-3">
-                <div>
-                  <h3 className="text-base font-black text-slate-900">
-                    {txType === "CREDIT_GIVEN" ? "Record Credit Given" : "Record Payment Received"}
-                  </h3>
-                  <p className="text-xs text-slate-500">Customer: <strong className="text-slate-800">{customer.name}</strong></p>
-                </div>
-                <button onClick={() => setTxModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X className="w-5 h-5" /></button>
-              </div>
-
-              <form onSubmit={handleRecordTx} className="space-y-4 text-xs font-bold text-slate-700">
-                <div>
-                  <label className="block mb-1">Amount (₹) *</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    autoFocus
-                    value={txAmount}
-                    onChange={(e) => setTxAmount(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs outline-none focus:border-indigo-600 h-11 font-black text-sm"
-                    placeholder="500.00"
-                  />
-                </div>
-
-                <div>
-                  <label className="block mb-1">Notes / Description</label>
-                  <input
-                    type="text"
-                    value={txNotes}
-                    onChange={(e) => setTxNotes(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs outline-none focus:border-indigo-600 h-11"
-                    placeholder="Bill ref, cash receipt notes..."
-                  />
-                </div>
-
-                <div className="flex gap-2 pt-2 border-t">
-                  <button type="button" onClick={() => setTxModalOpen(false)} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl cursor-pointer">Cancel</button>
-                  <button type="submit" tabIndex={0} disabled={txSaving} className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl shadow-md cursor-pointer flex items-center justify-center gap-1.5">
-                    {txSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save Transaction"}
-                  </button>
-                </div>
-              </form>
             </div>
           </div>
         )}
