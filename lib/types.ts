@@ -17,6 +17,9 @@ export interface Product {
   minimum_stock: number;
   track_expiry?: boolean;
   image_url?: string | null;
+  hsn_code?: string | null;
+  gst_percentage?: number | null;
+  gst_tax_category?: string | null;
   created_at?: string;
   updated_at?: string;
 }

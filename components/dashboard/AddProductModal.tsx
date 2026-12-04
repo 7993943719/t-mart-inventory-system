@@ -18,13 +18,21 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
   const [categoryId, setCategoryId] = useState(initialProduct?.category_id || null);
   const [categoriesList, setCategoriesList] = useState<any[]>([]);
   const [isAddingNewCat, setIsAddingNewCat] = useState(false);
-  const [newCatName, setNewCatName] = useState("");
 
   const [purchasePrice, setPurchasePrice] = useState<number>(initialProduct?.purchase_price ?? 100);
   const [sellingPrice, setSellingPrice] = useState<number>(initialProduct?.selling_price ?? 120);
   const [openingStock, setOpeningStock] = useState<number>(initialProduct?.stock_quantity ?? 50);
   const [minimumStock, setMinimumStock] = useState<number>(initialProduct?.minimum_stock ?? 10);
   const [unit, setUnit] = useState(initialProduct?.unit || "Piece");
+
+  // GST & HSN Details State
+  const [hsnCode, setHsnCode] = useState(initialProduct?.hsn_code || "");
+  const [gstPercentage, setGstPercentage] = useState<string>(
+    initialProduct?.gst_percentage !== undefined && initialProduct?.gst_percentage !== null
+      ? String(initialProduct.gst_percentage)
+      : ""
+  );
+  const [gstTaxCategory, setGstTaxCategory] = useState(initialProduct?.gst_tax_category || "Taxable");
 
   // Expiry & Batch Tracking State
   const [trackExpiry, setTrackExpiry] = useState<boolean>(Boolean(initialProduct?.track_expiry));
@@ -71,6 +79,12 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
     e.preventDefault();
     if (!name || !barcode) {
       setErrorMsg("Product name and SKU/barcode are required.");
+      return;
+    }
+
+    const parsedGst = gstPercentage.trim() !== "" ? Number(gstPercentage) : null;
+    if (parsedGst !== null && (isNaN(parsedGst) || parsedGst < 0 || parsedGst > 100)) {
+      setErrorMsg("Please enter a valid GST percentage between 0 and 100.");
       return;
     }
 
@@ -141,6 +155,9 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
         trackExpiry: Boolean(trackExpiry),
         openingBatchNumber: openingBatchNumber.trim(),
         openingExpiryDate: openingExpiryDate,
+        hsnCode: hsnCode.trim(),
+        gstPercentage: parsedGst,
+        gstTaxCategory: gstTaxCategory,
       });
 
       if (res && res.success) {
@@ -357,6 +374,60 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
               </div>
             </div>
 
+            {/* GST & HSN DETAILS */}
+            <div style={{
+              background: "#FAF5FF",
+              border: "1px solid #F3E8FF",
+              borderRadius: "14px",
+              padding: "16px",
+              marginBottom: "16px",
+            }}>
+              <h3 style={{ fontSize: "13px", color: "#7C3AED", marginTop: 0, marginBottom: "12px", fontWeight: 800, textTransform: "uppercase" }}>
+                GST & HSN Details
+              </h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label style={labelStyle}>HSN Code</label>
+                  <input
+                    type="text"
+                    value={hsnCode}
+                    onChange={(e) => setHsnCode(e.target.value)}
+                    placeholder="e.g. 1905"
+                    style={inputStyle}
+                  />
+                </div>
+
+                <div>
+                  <label style={labelStyle}>GST Percentage (%)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.01"
+                    value={gstPercentage}
+                    onChange={(e) => setGstPercentage(e.target.value)}
+                    placeholder="e.g. 18"
+                    style={inputStyle}
+                  />
+                </div>
+
+                <div>
+                  <label style={labelStyle}>Tax Category</label>
+                  <select
+                    value={gstTaxCategory}
+                    onChange={(e) => setGstTaxCategory(e.target.value)}
+                    style={inputStyle}
+                  >
+                    <option value="Taxable">Taxable</option>
+                    <option value="Exempt">Exempt</option>
+                    <option value="Nil-rated">Nil-rated</option>
+                    <option value="Non-GST">Non-GST</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
             {/* INVENTORY */}
             <div style={{
               background: "#EFF6FF",
@@ -479,29 +550,30 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
             </div>
           </div>
 
-          {/* STICKY FOOTER BUTTONS */}
+          {/* FOOTER */}
           <div style={{
             flexShrink: 0,
+            padding: "16px 24px",
+            background: "#F8FAFC",
+            borderTop: "1px solid #E2E8F0",
             display: "flex",
             justifyContent: "flex-end",
-            gap: "10px",
-            padding: "16px 24px",
-            borderTop: "1px solid #E2E8F0",
-            background: "#FFFFFF",
+            gap: "12px",
+            borderBottomLeftRadius: "16px",
+            borderBottomRightRadius: "16px",
           }}>
             <button
               type="button"
               onClick={onClose}
               style={{
-                height: "44px",
-                padding: "0 20px",
-                borderRadius: "10px",
+                padding: "10px 20px",
+                background: "#F1F5F9",
                 border: "1px solid #CBD5E1",
-                background: "#FFFFFF",
+                borderRadius: "10px",
                 color: "#475569",
+                fontSize: "13px",
                 fontWeight: 700,
                 cursor: "pointer",
-                fontSize: "13px",
               }}
             >
               Cancel
@@ -511,19 +583,20 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
               type="submit"
               disabled={submitting}
               style={{
+                padding: "10px 24px",
                 background: "#2563EB",
-                color: "#FFFFFF",
                 border: "none",
                 borderRadius: "10px",
-                padding: "0 20px",
-                height: "44px",
+                color: "#FFFFFF",
                 fontSize: "13px",
-                fontWeight: 700,
+                fontWeight: 800,
                 cursor: "pointer",
-                boxShadow: "0 4px 10px rgba(37,99,235,0.20)",
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
               }}
             >
-              {submitting ? "Saving..." : "Save Product"}
+              {submitting ? "Saving..." : initialProduct ? "Update Product" : "Save Product"}
             </button>
           </div>
         </form>
@@ -532,23 +605,24 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
   );
 }
 
-const labelStyle = {
+const labelStyle: React.CSSProperties = {
   display: "block",
-  fontSize: "12px",
-  fontWeight: 700,
+  fontSize: "11px",
+  fontWeight: 800,
   color: "#334155",
   marginBottom: "6px",
+  textTransform: "uppercase",
 };
 
-const inputStyle = {
+const inputStyle: React.CSSProperties = {
   width: "100%",
-  boxSizing: "border-box" as const,
-  height: "44px",
+  padding: "10px 14px",
+  background: "#FFFFFF",
   border: "1px solid #CBD5E1",
   borderRadius: "10px",
-  padding: "0 12px",
-  background: "#FFFFFF",
-  color: "#172033",
-  fontSize: "14px",
+  fontSize: "13px",
+  fontWeight: 600,
+  color: "#0F172A",
+  boxSizing: "border-box",
   outline: "none",
 };
