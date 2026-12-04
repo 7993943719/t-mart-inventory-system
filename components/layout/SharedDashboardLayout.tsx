@@ -62,7 +62,10 @@ export function SharedDashboardLayout({
     { label: "Customers", icon: UserCheck, path: "/dashboard/customers" },
     { label: "Vendors", icon: Truck, path: "/dashboard/purchases" },
     ...(isOwnerOrAdmin
-      ? [{ label: "KATHA Ledger", icon: Building, path: "/dashboard/balnora" }]
+      ? [
+          { label: "KATHA Ledger", icon: Building, path: "/dashboard/balnora" },
+          { label: "GST Dashboard", icon: ReceiptText, path: "/dashboard/gst" },
+        ]
       : []),
     { label: "Stock", icon: Boxes, path: "/dashboard/stock" },
     { label: "Expiry", icon: CalendarClock, path: "/dashboard/expiry" },

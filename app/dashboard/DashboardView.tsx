@@ -375,6 +375,16 @@ export default function DashboardView({
             <Boxes className="w-5 h-5 text-white" />
             <span className="font-black text-xs">Expiry & Batches</span>
           </button>
+
+          {isAdminOrOwner && (
+            <button
+              onClick={() => go("/dashboard/gst")}
+              className="p-4 bg-gradient-to-br from-purple-600 to-pink-700 text-white rounded-2xl shadow-md shadow-purple-600/20 hover:scale-[1.02] transition flex flex-col items-center justify-center text-center gap-1.5 cursor-pointer min-h-[88px]"
+            >
+              <Receipt className="w-5 h-5 text-white" />
+              <span className="font-black text-xs">GST Dashboard</span>
+            </button>
+          )}
         </div>
       </section>
 
