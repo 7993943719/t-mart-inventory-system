@@ -260,12 +260,23 @@ export default function DashboardView({
     setViewBillModalOpen(true);
     setLoadingModalItems(true);
     try {
-      const items = sale.items || [];
+      let items = allSaleItems.filter((i) => i.sale_id === sale.id || i.sale_id === String(sale.id));
+      if ((!items || items.length === 0) && sale.id) {
+        const { data: fetchedItems } = await supabase
+          .from("sale_items")
+          .select("*")
+          .eq("sale_id", sale.id);
+        if (fetchedItems) items = fetchedItems;
+      }
+      if (!items || items.length === 0) {
+        items = sale.items || [];
+      }
+
       const enriched = items.map((item: any) => {
         const prod = productMap.get(item.product_id);
-        const pName = prod?.name || item.product_name || "Product";
+        const pName = prod?.name || item.product_name || item.name || "Product";
         const qty = Number(item.quantity || 1);
-        const sellPrice = Number(item.selling_price || item.price || prod?.selling_price || 0);
+        const sellPrice = Number(item.selling_price || item.price || item.unit_price || prod?.selling_price || 0);
         const buyCost = Number(prod?.purchase_price || item.purchase_price || 0);
         const lineTotal = Number(item.total_amount || item.total || (sellPrice * qty));
         const lineProfit = lineTotal - (buyCost * qty);
