@@ -1151,13 +1151,22 @@ function BillingContent() {
                   const price = item.customPrice !== undefined ? item.customPrice : Number(item.product.selling_price || 0);
                   const lineTotal = price * item.quantity;
                   return (
-                    <div key={item.product.id} className="py-3 flex items-center justify-between gap-3">
-                      <div className="flex-1 min-w-0">
-                        <h4 className="font-extrabold text-slate-900 text-xs truncate">{item.product.name}</h4>
-                        <p className="text-[11px] text-slate-400 font-medium">{formatCurrency(price)} / {item.product.unit || "pc"}</p>
+                    <div
+                      key={item.product.id}
+                      className="py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                    >
+                      {/* Product details get their own full-width line on mobile. */}
+                      <div className="w-full min-w-0 sm:flex-1">
+                        <h4 className="font-extrabold text-slate-900 text-sm leading-snug whitespace-normal break-words">
+                          {item.product.name}
+                        </h4>
+                        <p className="mt-1 text-[11px] text-slate-500 font-medium">
+                          {formatCurrency(price)} / {item.product.unit || "pc"}
+                        </p>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      {/* Controls wrap within the available mobile width; desktop stays horizontal. */}
+                      <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 sm:w-auto sm:flex-nowrap sm:justify-end sm:shrink-0">
                         <button
                           type="button"
                           onClick={() => {
