@@ -31,8 +31,18 @@ import {
   ArrowLeft,
   ArrowRight,
   ShieldAlert,
+  Pencil,
 } from "lucide-react";
 import EditReplacementClient from "./edit-replacement-client";
+
+// Consistent Indian Rupee formatting across billing, receipts and checkout.
+const formatCurrency = (value: number | string | null | undefined) =>
+  new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(value ?? 0));
 
 interface CartItem {
   product: Product;
@@ -92,6 +102,8 @@ function BillingContent() {
 
   const [supabase] = useState(() => createClient());
   const [products, setProducts] = useState<Product[]>([]);
+  const [editingProduct, setEditingProduct] = useState<any | null>(null);
+  const [savingProductDetails, setSavingProductDetails] = useState(false);
   const [customersList, setCustomersList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -338,7 +350,7 @@ function BillingContent() {
           // If ledger rows exist, they remain authoritative and must reconcile.
           if (existingPayments.length > 0 && Math.abs(verifiedLedgerNet - unverifiedPaid) > 0.01) {
             setEditLoadFailed(true);
-            setErrorMsg(`Invoice #${saleData.invoice_number || 'BILL'} has an inconsistent payment ledger (Header Amount Paid: Γé╣${unverifiedPaid.toFixed(2)}, Verified Ledger Net: Γé╣${verifiedLedgerNet.toFixed(2)}). Financial reconciliation is required before this bill can be updated.`);
+            setErrorMsg(`Invoice #${saleData.invoice_number || 'BILL'} has an inconsistent payment ledger (Header Amount Paid: ${formatCurrency(unverifiedPaid)}, Verified Ledger Net: ${formatCurrency(verifiedLedgerNet)}). Financial reconciliation is required before this bill can be updated.`);
             setCurrentBillNo("BLOCKED");
             setLoading(false);
             return;
@@ -596,6 +608,75 @@ function BillingContent() {
     }
   };
 
+  const handleSaveBillingProductDetails = async () => {
+    if (!editingProduct || !business?.id || savingProductDetails) return;
+
+    if (!String(editingProduct.name || "").trim()) {
+      setErrorMsg("Product name is required.");
+      return;
+    }
+
+    const purchasePrice = Number(editingProduct.purchase_price);
+    const sellingPrice = Number(editingProduct.selling_price);
+    if (!Number.isFinite(purchasePrice) || purchasePrice < 0 || !Number.isFinite(sellingPrice) || sellingPrice < 0) {
+      setErrorMsg("Purchase and selling prices must be valid non-negative numbers.");
+      return;
+    }
+
+    const rawGst = editingProduct.gst_percentage;
+    const gstValue = rawGst === "" || rawGst === null || rawGst === undefined
+      ? null
+      : Number(rawGst);
+
+    if (gstValue !== null && (!Number.isFinite(gstValue) || gstValue < 0 || gstValue > 100)) {
+      setErrorMsg("GST percentage must be between 0 and 100.");
+      return;
+    }
+
+    const allowedCategories = ["Taxable", "Exempt", "Nil-rated", "Non-GST"];
+    if (editingProduct.gst_tax_category && !allowedCategories.includes(editingProduct.gst_tax_category)) {
+      setErrorMsg("Select a valid GST tax category.");
+      return;
+    }
+
+    setSavingProductDetails(true);
+    setErrorMsg("");
+    setSuccessMsg("");
+
+    try {
+      const { data, error } = await supabase
+        .from("products")
+        .update({
+          name: String(editingProduct.name || "").trim(),
+          barcode: String(editingProduct.barcode || "").trim() || null,
+          category: String(editingProduct.category || "").trim() || "General",
+          purchase_price: Number(editingProduct.purchase_price || 0),
+          selling_price: Number(editingProduct.selling_price || 0),
+          hsn_code: String(editingProduct.hsn_code || "").trim() || null,
+          gst_percentage: gstValue,
+          gst_tax_category: editingProduct.gst_tax_category || null,
+        })
+        .eq("id", editingProduct.id)
+        .eq("business_id", business.id)
+        .select("*")
+        .single();
+
+      if (error) throw error;
+      if (!data) throw new Error("Product update returned no record.");
+
+      setProducts((prev) => prev.map((product) => product.id === data.id ? { ...product, ...data } : product));
+      setCart((prev) => prev.map((item) => item.product.id === data.id
+        ? { ...item, product: { ...item.product, ...data } }
+        : item));
+      setEditingProduct(null);
+      setSuccessMsg("Product details updated successfully.");
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Unable to update product GST details.");
+    } finally {
+      setSavingProductDetails(false);
+    }
+  };
+
   const handleCheckout = async () => {
     if (cart.length === 0) {
       setErrorMsg("Cart is empty.");
@@ -741,20 +822,20 @@ function BillingContent() {
                   <td>${index + 1}</td>
                   <td>${i.product_name}</td>
                   <td class="right">${i.quantity}</td>
-                  <td class="right">Γé╣${Number(i.price || i.selling_price || 0).toFixed(2)}</td>
-                  <td class="right">Γé╣${Number(i.total || i.total_amount || 0).toFixed(2)}</td>
+                  <td class="right">${formatCurrency(Number(i.price || i.selling_price || 0))}</td>
+                  <td class="right">${formatCurrency(Number(i.total || i.total_amount || 0))}</td>
                 </tr>
               `).join("")}
             </tbody>
           </table>
           <div class="divider"></div>
-          <div class="flex"><span>Subtotal:</span> <span>Γé╣${lastSaleReceipt.subtotal}</span></div>
-          ${Number(lastSaleReceipt.tax) > 0 ? `<div class="flex"><span>GST (${taxRate}%):</span> <span>Γé╣${lastSaleReceipt.tax}</span></div>` : ""}
-          <div class="flex"><span>Discount:</span> <span>Γé╣${lastSaleReceipt.discount}</span></div>
-          <div class="flex bold" style="font-size:14px;"><span>GRAND TOTAL:</span> <span>Γé╣${lastSaleReceipt.grand_total}</span></div>
+          <div class="flex"><span>Subtotal:</span> <span>${formatCurrency(lastSaleReceipt.subtotal)}</span></div>
+          ${Number(lastSaleReceipt.tax) > 0 ? `<div class="flex"><span>GST (${taxRate}%):</span> <span>${formatCurrency(lastSaleReceipt.tax)}</span></div>` : ""}
+          <div class="flex"><span>Discount:</span> <span>${formatCurrency(lastSaleReceipt.discount)}</span></div>
+          <div class="flex bold" style="font-size:14px;"><span>GRAND TOTAL:</span> <span>${formatCurrency(lastSaleReceipt.grand_total)}</span></div>
           <div class="divider"></div>
-          <div class="flex"><span>Amount Paid:</span> <span>Γé╣${lastSaleReceipt.amount_paid}</span></div>
-          <div class="flex"><span>Balance Due:</span> <span>Γé╣${lastSaleReceipt.balance_due}</span></div>
+          <div class="flex"><span>Amount Paid:</span> <span>${formatCurrency(lastSaleReceipt.amount_paid)}</span></div>
+          <div class="flex"><span>Balance Due:</span> <span>${formatCurrency(lastSaleReceipt.balance_due)}</span></div>
           <div class="flex"><span>Payment Status:</span> <span class="bold">${lastSaleReceipt.payment_status}</span></div>
           <div class="divider"></div>
           <div class="center" style="margin-top:15px;">
@@ -800,7 +881,7 @@ function BillingContent() {
               )}
             </h1>
             <p className="text-[11px] font-semibold text-slate-500">
-              Bill No: <strong className="text-blue-600 font-mono text-xs">{currentBillNo}</strong> ΓÇó Date: <strong className="text-slate-800">{new Date().toLocaleDateString()}</strong>
+              Bill No: <strong className="text-blue-600 font-mono text-xs">{currentBillNo}</strong> • Date: <strong className="text-slate-800">{new Date().toLocaleDateString()}</strong>
             </p>
           </div>
         </div>
@@ -812,7 +893,7 @@ function BillingContent() {
               onClick={() => setBillingStep("CART_CHECKOUT")}
               className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-xl shadow-md transition cursor-pointer flex items-center gap-1.5 min-h-[38px]"
             >
-              <ShoppingCart className="w-4 h-4" /> View Cart ({cart.length} Items ΓÇó Γé╣{grandTotal.toFixed(2)}) <ArrowRight className="w-4 h-4" />
+              <ShoppingCart className="w-4 h-4" /> View Cart ({cart.length} Items • {formatCurrency(grandTotal)}) <ArrowRight className="w-4 h-4" />
             </button>
           )}
 
@@ -998,10 +1079,28 @@ function BillingContent() {
                           </span>
                         </div>
                         <h4 className="font-extrabold text-slate-900 text-xs mt-1 line-clamp-2">{p.name}</h4>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setErrorMsg("");
+                            setEditingProduct({
+                              ...p,
+                              hsn_code: (p as any).hsn_code || "",
+                              gst_percentage: (p as any).gst_percentage === null || (p as any).gst_percentage === undefined
+                                ? ""
+                                : String((p as any).gst_percentage),
+                              gst_tax_category: (p as any).gst_tax_category || "Taxable",
+                            });
+                          }}
+                          className="mt-2 inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-100"
+                        >
+                          <Pencil className="h-3 w-3" /> Edit HSN / GST
+                        </button>
                       </div>
 
                       <div className="flex justify-between items-end pt-2 border-t border-slate-100">
-                        <span className="font-black text-blue-600 text-xs">Γé╣{Number(p.selling_price || 0).toFixed(2)}</span>
+                        <span className="font-black text-blue-600 text-xs">{formatCurrency(Number(p.selling_price || 0))}</span>
                         <div className={`w-7 h-7 rounded-xl flex items-center justify-center font-bold text-xs ${isOut ? "bg-slate-200 text-slate-400" : "bg-blue-600 text-white shadow-sm"}`}>
                           +
                         </div>
@@ -1055,10 +1154,32 @@ function BillingContent() {
                     <div key={item.product.id} className="py-3 flex items-center justify-between gap-3">
                       <div className="flex-1 min-w-0">
                         <h4 className="font-extrabold text-slate-900 text-xs truncate">{item.product.name}</h4>
-                        <p className="text-[11px] text-slate-400 font-medium">Γé╣{price.toFixed(2)} / {item.product.unit || "pc"}</p>
+                        <p className="text-[11px] text-slate-400 font-medium">{formatCurrency(price)} / {item.product.unit || "pc"}</p>
                       </div>
 
                       <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setErrorMsg("");
+                            setEditingProduct({
+                              ...item.product,
+                              name: item.product.name || "",
+                              barcode: (item.product as any).barcode || "",
+                              category: item.product.category || "General",
+                              purchase_price: String(item.product.purchase_price ?? ""),
+                              selling_price: String(item.product.selling_price ?? ""),
+                              hsn_code: (item.product as any).hsn_code || "",
+                              gst_percentage: (item.product as any).gst_percentage === null || (item.product as any).gst_percentage === undefined
+                                ? ""
+                                : String((item.product as any).gst_percentage),
+                              gst_tax_category: (item.product as any).gst_tax_category || "Taxable",
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-[10px] font-bold text-blue-700 hover:bg-blue-100"
+                        >
+                          <Pencil className="h-3 w-3" /> Edit
+                        </button>
                         <div className="flex items-center border border-slate-200 rounded-xl overflow-hidden bg-slate-50">
                           <button
                             type="button"
@@ -1077,7 +1198,7 @@ function BillingContent() {
                           </button>
                         </div>
 
-                        <span className="font-black text-slate-900 text-xs w-20 text-right">Γé╣{lineTotal.toFixed(2)}</span>
+                        <span className="font-black text-slate-900 text-xs w-20 text-right">{formatCurrency(lineTotal)}</span>
 
                         <button
                           type="button"
@@ -1101,16 +1222,16 @@ function BillingContent() {
             <div className="space-y-2.5 text-xs font-semibold text-slate-700">
               <div className="flex justify-between">
                 <span>Subtotal:</span>
-                <span className="font-bold text-slate-900">Γé╣{subtotal.toFixed(2)}</span>
+                <span className="font-bold text-slate-900">{formatCurrency(subtotal)}</span>
               </div>
               {gstEnabled && (
                 <div className="flex justify-between">
                   <span>GST ({taxRate}%):</span>
-                  <span className="font-bold text-slate-900">Γé╣{taxAmount.toFixed(2)}</span>
+                  <span className="font-bold text-slate-900">{formatCurrency(taxAmount)}</span>
                 </div>
               )}
               <div className="flex justify-between items-center">
-                <span>Discount (Γé╣):</span>
+                <span>Discount (₹):</span>
                 <input
                   type="number"
                   min="0"
@@ -1122,7 +1243,7 @@ function BillingContent() {
               </div>
               <div className="border-t pt-2 flex justify-between text-sm font-black text-slate-900">
                 <span>Grand Total:</span>
-                <span className="text-blue-600">Γé╣{grandTotal.toFixed(2)}</span>
+                <span className="text-blue-600">{formatCurrency(grandTotal)}</span>
               </div>
             </div>
 
@@ -1142,7 +1263,7 @@ function BillingContent() {
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Amount Paid (Γé╣)</label>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Amount Paid (₹)</label>
                 <input
                   type="number"
                   min="0"
@@ -1156,7 +1277,7 @@ function BillingContent() {
 
               <div className="p-3 bg-slate-50 rounded-2xl flex justify-between items-center text-xs font-extrabold">
                 <span className="text-slate-500">Balance Due:</span>
-                <span className={balanceDue > 0 ? "text-rose-600" : "text-emerald-600"}>Γé╣{balanceDue.toFixed(2)}</span>
+                <span className={balanceDue > 0 ? "text-rose-600" : "text-emerald-600"}>{formatCurrency(balanceDue)}</span>
               </div>
             </div>
 
@@ -1166,7 +1287,7 @@ function BillingContent() {
               onClick={handleCheckout}
               className="w-full py-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-black rounded-2xl shadow-lg cursor-pointer flex items-center justify-center gap-2 text-sm min-h-[48px]"
             >
-              {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <><CheckCircle2 className="w-5 h-5" /> Complete Sale (Γé╣{grandTotal.toFixed(2)})</>}
+              {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <><CheckCircle2 className="w-5 h-5" /> Complete Sale ({formatCurrency(grandTotal)})</>}
             </button>
           </div>
         </div>
@@ -1369,6 +1490,127 @@ function BillingContent() {
         </div>
       )}
 
+      {/* PRODUCT HSN / GST EDIT MODAL */}
+      {editingProduct && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900">Edit Cart Product</h3>
+                <p className="mt-1 text-xs font-semibold text-slate-500">{editingProduct.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingProduct(null)}
+                disabled={savingProductDetails}
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-bold text-slate-700">Product Name</label>
+                <input type="text" value={editingProduct.name || ""}
+                  onChange={(e) => setEditingProduct((prev: any) => ({ ...prev, name: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm outline-none focus:border-blue-600" disabled={savingProductDetails} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">SKU / Barcode</label>
+                <input type="text" value={editingProduct.barcode || ""}
+                  onChange={(e) => setEditingProduct((prev: any) => ({ ...prev, barcode: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm outline-none focus:border-blue-600" disabled={savingProductDetails} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Category</label>
+                <input type="text" value={editingProduct.category || ""}
+                  onChange={(e) => setEditingProduct((prev: any) => ({ ...prev, category: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm outline-none focus:border-blue-600" disabled={savingProductDetails} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Purchase Price (₹)</label>
+                <input type="number" min="0" step="0.01" value={editingProduct.purchase_price ?? ""}
+                  onChange={(e) => setEditingProduct((prev: any) => ({ ...prev, purchase_price: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm outline-none focus:border-blue-600" disabled={savingProductDetails} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Selling Price (₹)</label>
+                <input type="number" min="0" step="0.01" value={editingProduct.selling_price ?? ""}
+                  onChange={(e) => setEditingProduct((prev: any) => ({ ...prev, selling_price: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm outline-none focus:border-blue-600" disabled={savingProductDetails} />
+              </div>
+            </div>
+
+            <div className="border-t border-slate-100 pt-3">
+              <p className="mb-3 text-xs font-black uppercase tracking-wide text-violet-700">GST & HSN Details</p>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">HSN Code (Optional)</label>
+              <input
+                type="text"
+                value={editingProduct.hsn_code}
+                onChange={(e) => setEditingProduct((prev: any) => ({ ...prev, hsn_code: e.target.value }))}
+                placeholder="Enter HSN code"
+                maxLength={20}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm outline-none focus:border-blue-600"
+                disabled={savingProductDetails}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">GST Percentage (%)</label>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                value={editingProduct.gst_percentage}
+                onChange={(e) => setEditingProduct((prev: any) => ({ ...prev, gst_percentage: e.target.value }))}
+                placeholder="Example: 5, 12, 18"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm outline-none focus:border-blue-600"
+                disabled={savingProductDetails}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-slate-700">Tax Category</label>
+              <select
+                value={editingProduct.gst_tax_category}
+                onChange={(e) => setEditingProduct((prev: any) => ({ ...prev, gst_tax_category: e.target.value }))}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm outline-none focus:border-blue-600"
+                disabled={savingProductDetails}
+              >
+                <option value="Taxable">Taxable</option>
+                <option value="Exempt">Exempt</option>
+                <option value="Nil-rated">Nil-rated</option>
+                <option value="Non-GST">Non-GST</option>
+              </select>
+            </div>
+
+            <div className="flex gap-2 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => setEditingProduct(null)}
+                disabled={savingProductDetails}
+                className="flex-1 rounded-xl bg-slate-100 p-3 text-sm font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveBillingProductDetails}
+                disabled={savingProductDetails}
+                className="flex-1 rounded-xl bg-blue-600 p-3 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+              >
+                {savingProductDetails ? "Saving..." : "Update Product"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* SALE COMPLETED / RECEIPT MODAL */}
       {saleCompletedModal && lastSaleReceipt && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -1384,9 +1626,9 @@ function BillingContent() {
 
             <div className="p-4 bg-slate-50 rounded-2xl text-left space-y-1.5 font-semibold text-slate-700">
               <div className="flex justify-between"><span>Customer:</span> <span className="font-bold text-slate-900">{lastSaleReceipt.customer_name}</span></div>
-              <div className="flex justify-between"><span>Total Amount:</span> <span className="font-extrabold text-blue-600">Γé╣{lastSaleReceipt.grand_total}</span></div>
-              <div className="flex justify-between"><span>Amount Paid:</span> <span className="font-bold text-emerald-600">Γé╣{lastSaleReceipt.amount_paid}</span></div>
-              <div className="flex justify-between"><span>Balance Due:</span> <span className="font-bold text-rose-600">Γé╣{lastSaleReceipt.balance_due}</span></div>
+              <div className="flex justify-between"><span>Total Amount:</span> <span className="font-extrabold text-blue-600">{formatCurrency(lastSaleReceipt.grand_total)}</span></div>
+              <div className="flex justify-between"><span>Amount Paid:</span> <span className="font-bold text-emerald-600">{formatCurrency(lastSaleReceipt.amount_paid)}</span></div>
+              <div className="flex justify-between"><span>Balance Due:</span> <span className="font-bold text-rose-600">{formatCurrency(lastSaleReceipt.balance_due)}</span></div>
             </div>
 
             <div className="flex gap-3 pt-2">
