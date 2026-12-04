@@ -508,6 +508,28 @@ export default function BalnoraCustomerDetailPage() {
               <div className="min-w-0">
                 <h1 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5 truncate">
                   <Users className="w-4 h-4 text-indigo-600 shrink-0" /> <span className="truncate">{customer?.name}</span>
+                  {customer?.mobile ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const tel = customer.mobile.replace(/[^\d+]/g, "");
+                        if (tel) window.location.href = `tel:${tel}`;
+                      }}
+                      className="p-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-600 transition cursor-pointer shrink-0"
+                      title={`Call ${customer.mobile}`}
+                      aria-label={`Call ${customer.mobile}`}
+                    >
+                      <Phone className="w-3.5 h-3.5 fill-current" />
+                    </button>
+                  ) : (
+                    <span
+                      className="p-1.5 rounded-full bg-slate-100 text-slate-300 cursor-not-allowed shrink-0"
+                      title="Phone number not available"
+                      aria-label="Phone number not available"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                    </span>
+                  )}
                   {customer?.is_archived && <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-black shrink-0">ARCHIVED</span>}
                 </h1>
                 <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5 truncate">
