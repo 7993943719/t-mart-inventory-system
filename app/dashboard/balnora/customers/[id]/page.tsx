@@ -27,6 +27,63 @@ function money(val: number) {
   return "₹" + Math.abs(val).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+export function formatWhatsAppNumber(phone: string | null | undefined): string | null {
+  if (!phone) return null;
+  const clean = String(phone).trim();
+  if (!clean) return null;
+
+  // Reject multiple plus signs or plus signs anywhere except the beginning
+  const plusMatches = clean.match(/\+/g);
+  if (plusMatches && plusMatches.length > 1) return null;
+  if (clean.includes("+") && !clean.startsWith("+")) return null;
+
+  const hasPlus = clean.startsWith("+");
+  const digits = clean.replace(/\D/g, "");
+
+  if (digits.length < 10 || digits.length > 15) return null;
+
+  // 1. Explicit international format with '+' prefix -> preserve digits
+  if (hasPlus) {
+    if (digits.startsWith("91") && digits.length === 12) {
+      const mobilePart = digits.slice(2);
+      if (/^[6-9]\d{9}$/.test(mobilePart)) {
+        return digits;
+      }
+      return null;
+    }
+    return digits;
+  }
+
+  // 2. Indian 11-digit number beginning with '0' -> remove leading zero and add '91'
+  if (digits.length === 11 && digits.startsWith("0")) {
+    const indianMobile = digits.slice(1);
+    if (/^[6-9]\d{9}$/.test(indianMobile)) {
+      return `91${indianMobile}`;
+    }
+    return null;
+  }
+
+  // 3. Indian 10-digit mobile number -> prepend country code '91'
+  if (digits.length === 10) {
+    if (/^[6-9]\d{9}$/.test(digits)) {
+      return `91${digits}`;
+    }
+    return null;
+  }
+
+  // 4. Already has 12 digits starting with 91
+  if (digits.length === 12 && digits.startsWith("91")) {
+    const mobilePart = digits.slice(2);
+    if (/^[6-9]\d{9}$/.test(mobilePart)) {
+      return digits;
+    }
+    return null;
+  }
+
+  // 5. Other international numbers (11 to 15 digits)
+  return digits;
+}
+
 export default function BalnoraCustomerDetailPage() {
   const router = useRouter();
   const params = useParams();
@@ -48,6 +105,9 @@ export default function BalnoraCustomerDetailPage() {
   const [editAddress, setEditAddress] = useState("");
   const [editNotes, setEditNotes] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
+
+  // Automatic Khata Link State (Stable & Reusable via Migration 126 RPC)
+  const [khataLink, setKhataLink] = useState<string | null>(null);
 
   // Modals state
   const [txModalOpen, setTxModalOpen] = useState(false);
@@ -144,6 +204,7 @@ export default function BalnoraCustomerDetailPage() {
       setEditAddress(cust.address || "");
       setEditNotes(cust.notes || "");
       setTransactions(txRes.data || []);
+      setKhataLink(null); // Reset cached link on customer change
     } catch (err: any) {
       console.error("Error loading Balnora customer ledger:", err);
       const errText = err?.message || "";
@@ -194,117 +255,99 @@ export default function BalnoraCustomerDetailPage() {
     [displayTransactions]
   );
 
-  // Canvas JPEG Image Generator for Balance Statement
-  const generateBalanceReceiptBlob = async (): Promise<Blob | null> => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 600;
-    canvas.height = 500;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
+  // Stable & Reusable Khata Link Retrieval via Migration 126 RPC (get_or_create_customer_khata_link)
+  const getOrCreateActiveKhataLink = async (): Promise<string | null> => {
+    if (khataLink) return khataLink;
 
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, 600, 500);
+    try {
+      const { data, error } = await supabase.rpc("get_or_create_customer_khata_link", {
+        p_business_id: business.id,
+        p_customer_id: customer.id,
+      });
 
-    const grad = ctx.createLinearGradient(0, 0, 600, 100);
-    grad.addColorStop(0, "#1e3a8a");
-    grad.addColorStop(1, "#312e81");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 600, 100);
+      if (error) {
+        if (error.code === "42P01" || error.message?.includes("does not exist") || error.message?.includes("function")) {
+          setErrorMsg("Database function 'get_or_create_customer_khata_link' is missing. Please review and apply Migration 125 & 126.");
+          return null;
+        }
+        throw error;
+      }
 
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 22px sans-serif";
-    ctx.fillText(business?.name || "TWEB Business", 30, 45);
-    ctx.font = "13px sans-serif";
-    ctx.fillStyle = "#93c5fd";
-    ctx.fillText("Khata Ledger Statement", 30, 70);
+      if (data) {
+        const origin = typeof window !== "undefined" ? window.location.origin : "https://t-mart-inventory-system.vercel.app";
+        const link = `${origin}/khata/${data}`;
+        setKhataLink(link);
+        return link;
+      }
 
-    ctx.textAlign = "right";
-    ctx.font = "12px sans-serif";
-    ctx.fillStyle = "#e2e8f0";
-    ctx.fillText(new Date().toLocaleDateString("en-IN"), 570, 55);
-
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#f8fafc";
-    ctx.fillRect(30, 120, 540, 90);
-    ctx.strokeStyle = "#e2e8f0";
-    ctx.strokeRect(30, 120, 540, 90);
-
-    ctx.fillStyle = "#0f172a";
-    ctx.font = "bold 16px sans-serif";
-    ctx.fillText(`Customer: ${customer?.name}`, 50, 150);
-    ctx.font = "13px sans-serif";
-    ctx.fillStyle = "#64748b";
-    ctx.fillText(`Mobile: ${customer?.mobile || "N/A"}`, 50, 175);
-    ctx.fillText(`Address: ${customer?.address || "N/A"}`, 50, 195);
-
-    ctx.fillStyle = "#334155";
-    ctx.font = "14px sans-serif";
-    ctx.fillText("Opening Balance:", 50, 250);
-    ctx.textAlign = "right";
-    ctx.fillText(money(Number(customer?.opening_balance || 0)), 550, 250);
-
-    ctx.textAlign = "left";
-    ctx.fillText("Total Payments Received:", 50, 285);
-    ctx.textAlign = "right";
-    ctx.fillStyle = "#059669";
-    ctx.fillText(money(totalPaymentsReceived), 550, 285);
-
-    ctx.strokeStyle = "#cbd5e1";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(50, 320);
-    ctx.lineTo(550, 320);
-    ctx.stroke();
-
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#0f172a";
-    ctx.font = "bold 18px sans-serif";
-    ctx.fillText("Current Balance Due:", 50, 375);
-    ctx.textAlign = "right";
-    ctx.font = "bold 22px sans-serif";
-    ctx.fillStyle = currentBalance > 0 ? "#dc2626" : "#059669";
-    ctx.fillText(money(currentBalance), 550, 375);
-
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "11px sans-serif";
-    ctx.fillText("Powered by TWEB Business Management Platform", 300, 440);
-
-    return new Promise((resolve) => {
-      canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.95);
-    });
+      setErrorMsg("Failed to retrieve permanent Khata statement link.");
+      return null;
+    } catch (err: any) {
+      console.error("Error retrieving permanent khata link via RPC:", err);
+      setErrorMsg(err.message || "Failed to retrieve secure Khata link.");
+      return null;
+    }
   };
 
   const handleShareBalanceWhatsApp = async () => {
     try {
-      const blob = await generateBalanceReceiptBlob();
-      if (!blob) {
-        setErrorMsg("Failed to generate JPEG receipt image.");
+      const formattedMobile = formatWhatsAppNumber(customer?.mobile || customer?.phone);
+      if (!formattedMobile) {
+        setErrorMsg("Customer phone number is missing or invalid for WhatsApp sharing.");
         return;
       }
-      const file = new File([blob], `Khata_Statement_${customer?.name || "Customer"}.jpg`, { type: "image/jpeg" });
 
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          files: [file],
-          title: `Khata Statement - ${customer?.name}`,
-          text: `Hello ${customer?.name}, your current outstanding balance at ${business?.name} is ${money(currentBalance)}.`,
-        });
+      // Open a blank popup synchronously to preserve user gesture context before async RPC
+      const popup = window.open("about:blank", "_blank");
+
+      const link = await getOrCreateActiveKhataLink();
+      if (!link) {
+        if (popup) popup.close();
+        return;
+      }
+
+      const text = encodeURIComponent(`Hello ${customer.name},
+
+Your account statement from ${business?.name} is available here:
+
+${link}
+
+You can open this link anytime to view your transactions and outstanding balance.
+
+Thank you!`);
+
+      const whatsappUrl = `https://wa.me/${formattedMobile}?text=${text}`;
+
+      if (popup) {
+        popup.location.href = whatsappUrl;
       } else {
-        setErrorMsg("Direct image file sharing is not supported on this device/browser.");
+        window.location.href = whatsappUrl;
       }
     } catch (err: any) {
-      if (err.name !== "AbortError") {
-        console.error("WhatsApp share error:", err);
-        setErrorMsg(err.message || "Could not share balance receipt via WhatsApp.");
-      }
+      console.error("WhatsApp share error:", err);
+      setErrorMsg(err.message || "Could not share personal Khata link via WhatsApp.");
     }
   };
 
-  const handleShareBalanceSms = () => {
-    const text = encodeURIComponent(`Hello ${customer?.name}, your current outstanding balance at ${business?.name} is ${money(currentBalance)}. - ${business?.name}`);
-    const mobile = customer?.mobile ? customer.mobile.replace(/\D/g, "") : "";
-    window.location.href = `sms:${mobile}?body=${text}`;
+  const handleShareBalanceSms = async () => {
+    try {
+      const rawMobile = customer?.mobile || customer?.phone;
+      const formattedMobile = rawMobile ? String(rawMobile).replace(/\D/g, "") : "";
+
+      if (!formattedMobile) {
+        setErrorMsg("Customer phone number is missing or invalid for SMS sharing.");
+        return;
+      }
+
+      const link = await getOrCreateActiveKhataLink();
+      if (!link) return;
+
+      const text = encodeURIComponent(`Hello ${customer.name}, view your account transactions and outstanding balance here: ${link} - ${business?.name}`);
+      window.location.href = `sms:${formattedMobile}?body=${text}`;
+    } catch (err: any) {
+      console.error("SMS share error:", err);
+      setErrorMsg(err.message || "Could not share personal Khata link via SMS.");
+    }
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -493,9 +536,9 @@ export default function BalnoraCustomerDetailPage() {
 
   return (
     <SharedDashboardLayout businessName={business?.name || "TWEB"} pageTitle="Customer Khata Statement" role={role}>
-      <div className="flex flex-col h-[calc(100vh-80px)] min-h-[500px] overflow-hidden space-y-2.5 max-w-4xl mx-auto w-full px-2 sm:px-0">
-        {/* TOP FIXED SECTION (Customer Profile Header & Balance Summary Cards & Transaction Header) */}
-        <div className="shrink-0 space-y-2 px-0.5">
+      <div className="flex flex-col space-y-3 max-w-4xl mx-auto w-full px-2 sm:px-0 pb-20">
+        {/* TOP COMPACT SECTION (Customer Profile Header & Balance Summary Cards) */}
+        <div className="space-y-3 px-0.5">
           {/* COMPACT HEADER BAR */}
           <div className="flex justify-between items-center flex-wrap gap-2 bg-white p-3 rounded-2xl border border-slate-200 shadow-xs">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -508,19 +551,15 @@ export default function BalnoraCustomerDetailPage() {
               <div className="min-w-0">
                 <h1 className="text-sm sm:text-base font-black text-slate-900 flex items-center gap-1.5 truncate">
                   <Users className="w-4 h-4 text-indigo-600 shrink-0" /> <span className="truncate">{customer?.name}</span>
-                  {customer?.mobile ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const tel = customer.mobile.replace(/[^\d+]/g, "");
-                        if (tel) window.location.href = `tel:${tel}`;
-                      }}
+                  {(customer?.mobile || customer?.phone) ? (
+                    <a
+                      href={`tel:${(customer.mobile || customer.phone).replace(/[^\d+]/g, "")}`}
                       className="p-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-600 transition cursor-pointer shrink-0"
-                      title={`Call ${customer.mobile}`}
-                      aria-label={`Call ${customer.mobile}`}
+                      title={`Call ${customer.mobile || customer.phone}`}
+                      aria-label="Call customer"
                     >
                       <Phone className="w-3.5 h-3.5 fill-current" />
-                    </button>
+                    </a>
                   ) : (
                     <span
                       className="p-1.5 rounded-full bg-slate-100 text-slate-300 cursor-not-allowed shrink-0"
@@ -578,21 +617,21 @@ export default function BalnoraCustomerDetailPage() {
               <div className="flex justify-between items-start">
                 <p className="text-[11px] font-bold text-slate-500">Current Balance Due</p>
                 <div className="flex items-center gap-1">
-                  {/* WhatsApp Logo Button */}
+                  {/* WhatsApp Logo Button (Automatic Permanent Link Generation) */}
                   <button
                     type="button"
                     onClick={handleShareBalanceWhatsApp}
                     className="p-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 transition cursor-pointer"
-                    title="Share Balance via WhatsApp"
+                    title="Share Statement via WhatsApp"
                   >
                     <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946.003-6.556 5.338-11.891 11.893-11.891 3.181.001 6.167 1.24 8.413 3.488 2.245 2.248 3.481 5.236 3.48 8.414-.003 6.557-5.338 11.892-11.893 11.892-1.99-.001-3.951-.5-5.688-1.448l-6.305 1.654zm6.597-3.807c1.676.995 3.276 1.591 5.392 1.592 5.448 0 9.886-4.434 9.889-9.885.002-5.462-4.415-9.89-9.881-9.892-5.452 0-9.887 4.434-9.889 9.884-.001 2.225.651 3.891 1.746 5.634l-.999 3.648 3.742-.981zm11.387-5.464c-.074-.124-.272-.198-.57-.347-.297-.149-1.758-.868-2.031-.967-.272-.099-.47-.149-.669.149-.198.297-.768.967-.941 1.165-.173.198-.347.223-.644.074-.297-.149-1.255-.462-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.521.151-.172.2-.296.3-.495.099-.198.05-.372-.025-.521-.075-.148-.669-1.611-.916-2.206-.242-.579-.487-.501-.669-.51l-.57-.01c-.198 0-.52.074-.792.372s-1.04 1.016-1.04 2.479 1.065 2.876 1.213 3.074c.149.198 2.095 3.2 5.076 4.487.709.306 1.263.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.695.248-1.29.173-1.414z"/></svg>
                   </button>
-                  {/* SMS Logo Button */}
+                  {/* SMS Logo Button (Automatic Permanent Link Generation) */}
                   <button
                     type="button"
                     onClick={handleShareBalanceSms}
                     className="p-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-600 transition cursor-pointer"
-                    title="Share Balance via SMS"
+                    title="Share Statement via SMS"
                   >
                     <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>
                   </button>
@@ -653,7 +692,7 @@ export default function BalnoraCustomerDetailPage() {
                   <div
                     key={t.id}
                     onClick={() => router.push(`/dashboard/balnora/customers/${customerId}/transactions/${t.id}/edit`)}
-                    className="py-3 grid grid-cols-12 gap-2 items-center px-1 w-full cursor-pointer hover:bg-slate-50 transition rounded-xl relative z-10"
+                    className="py-3 grid grid-cols-12 gap-2 items-center px-1 w-full cursor-pointer hover:bg-slate-50 transition rounded-xl"
                   >
                     <span className="col-span-4 text-slate-500 font-semibold text-[11px] truncate">
                       {new Date(t.transaction_date).toLocaleDateString("en-IN")}
@@ -674,9 +713,9 @@ export default function BalnoraCustomerDetailPage() {
           )}
         </div>
 
-        {/* BOTTOM FIXED ACTION BUTTONS (With explicit type="button" and robust click handlers) */}
+        {/* BOTTOM FIXED ACTION BUTTONS */}
         {!customer?.is_archived && (
-          <div className="fixed bottom-0 left-0 right-0 bg-white pt-2.5 pb-3 px-3 sm:px-6 border-t border-slate-200 shadow-xl grid grid-cols-2 gap-3 z-30 max-w-4xl mx-auto">
+          <div className="fixed bottom-0 left-0 right-0 bg-white pt-2.5 pb-3 px-3 sm:px-6 border-t border-slate-200 shadow-lg grid grid-cols-2 gap-2.5 z-30 max-w-4xl mx-auto">
             <button
               type="button"
               onClick={() => {
