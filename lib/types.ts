@@ -1,3 +1,22 @@
+export interface ProductBatch {
+  id: string;
+  business_id: string;
+  product_id: string;
+  batch_number: string | null;
+  manufacture_date?: string | null;
+  expiry_date: string;
+  received_quantity: number;
+  remaining_quantity: number;
+  purchase_price?: number | null;
+  selling_price?: number | null;
+  source_type: 'opening_balance' | 'purchase' | 'manual_receipt';
+  purchase_bill_id?: string | null;
+  stock_movement_id?: string | null;
+  received_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Product {
   id: string;
   business_id?: string;
@@ -16,6 +35,7 @@ export interface Product {
   stock_quantity: number;
   minimum_stock: number;
   track_expiry?: boolean;
+  batches?: ProductBatch[];
   image_url?: string | null;
   hsn_code?: string | null;
   gst_percentage?: number | null;

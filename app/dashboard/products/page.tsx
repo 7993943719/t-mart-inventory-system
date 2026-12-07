@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { SharedDashboardLayout } from "@/components/layout/SharedDashboardLayout";
 import { createClient } from "@/lib/supabase/client";
-import { Product } from "@/lib/types";
+import { Product, ProductBatch } from "@/lib/types";
 import { AddProductModal } from "@/components/dashboard/AddProductModal";
 import { createCategoryAction, updateCategoryAction, deleteCategoryAction } from "./actions";
 
@@ -193,8 +193,29 @@ export default function ProductsPage() {
     setShowAddProduct(true);
   };
 
-  const handleEdit = (p: Product) => {
-    setEditingProduct(p);
+  const handleEdit = async (p: Product) => {
+    let productWithBatches: Product = { ...p };
+    if (p.track_expiry && businessId && !isDemoMode) {
+      try {
+        const { data: batches, error: batchErr } = await supabase
+          .from("product_batches")
+          .select("*")
+          .eq("product_id", p.id)
+          .eq("business_id", businessId)
+          .order("expiry_date", { ascending: true });
+
+        if (batchErr) {
+          console.error("Error loading product batches for edit:", batchErr);
+          setErrorMsg(`Failed to load batches for ${p.name}: ${batchErr.message}`);
+        } else if (batches) {
+          productWithBatches.batches = batches as ProductBatch[];
+        }
+      } catch (err: any) {
+        console.error("Error loading product batches for edit:", err);
+        setErrorMsg(`Failed to load batches: ${err?.message || "Unknown error"}`);
+      }
+    }
+    setEditingProduct(productWithBatches);
     setShowAddProduct(true);
   };
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { saveProductAction } from "@/app/dashboard/products/actions";
 
@@ -36,11 +36,63 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
 
   // Expiry & Batch Tracking State
   const [trackExpiry, setTrackExpiry] = useState<boolean>(Boolean(initialProduct?.track_expiry));
-  const [openingBatchNumber, setOpeningBatchNumber] = useState("");
-  const [openingExpiryDate, setOpeningExpiryDate] = useState("");
+  const [batchesList, setBatchesList] = useState<any[]>(initialProduct?.batches || []);
+
+  // New batch form inputs
+  const [newBatchNumber, setNewBatchNumber] = useState("");
+  const [newMfgDate, setNewMfgDate] = useState("");
+  const [newExpiryDate, setNewExpiryDate] = useState("");
+  const [newBatchQty, setNewBatchQty] = useState<number>(10);
+  const [newBatchPurchasePrice, setNewBatchPurchasePrice] = useState<number>(purchasePrice);
+  const [newBatchSellingPrice, setNewBatchSellingPrice] = useState<number>(sellingPrice);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    if (initialProduct) {
+      setName(initialProduct.name || "");
+      setBarcode(initialProduct.barcode || "");
+      setCategory(initialProduct.category || "Grocery");
+      setCategoryId(initialProduct.category_id || null);
+      setPurchasePrice(initialProduct.purchase_price ?? 100);
+      setSellingPrice(initialProduct.selling_price ?? 120);
+      setOpeningStock(initialProduct.stock_quantity ?? 50);
+      setMinimumStock(initialProduct.minimum_stock ?? 10);
+      setUnit(initialProduct.unit || "Piece");
+      setHsnCode(initialProduct.hsn_code || "");
+      setGstPercentage(initialProduct.gst_percentage !== undefined && initialProduct.gst_percentage !== null ? String(initialProduct.gst_percentage) : "");
+      setGstTaxCategory(initialProduct.gst_tax_category || "Taxable");
+      setTrackExpiry(Boolean(initialProduct.track_expiry));
+      setBatchesList(initialProduct.batches || []);
+    } else {
+      setName("");
+      setBarcode(String(Math.floor(8900000000000 + Math.random() * 999999999)));
+      setCategory("Grocery");
+      setCategoryId(null);
+      setPurchasePrice(100);
+      setSellingPrice(120);
+      setOpeningStock(50);
+      setMinimumStock(10);
+      setUnit("Piece");
+      setHsnCode("");
+      setGstPercentage("");
+      setGstTaxCategory("Taxable");
+      setTrackExpiry(false);
+      setBatchesList([]);
+    }
+  }, [initialProduct]);
+
+  // Automatically calculate total stock from batches when trackExpiry is enabled
+  const calculatedBatchStock = useMemo(() => {
+    return batchesList.reduce((sum, b) => sum + Number(b.quantity || b.remaining_quantity || 0), 0);
+  }, [batchesList]);
+
+  useEffect(() => {
+    if (trackExpiry) {
+      setOpeningStock(calculatedBatchStock);
+    }
+  }, [trackExpiry, calculatedBatchStock]);
 
   useEffect(() => {
     async function loadCategories() {
@@ -75,6 +127,46 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
     loadCategories();
   }, [supabase, initialProduct]);
 
+  const handleAddBatch = () => {
+    if (!newBatchNumber.trim()) {
+      setErrorMsg("Batch number is required.");
+      return;
+    }
+    if (!newExpiryDate) {
+      setErrorMsg("Expiry date is required for the batch.");
+      return;
+    }
+    if (newBatchQty <= 0) {
+      setErrorMsg("Batch quantity must be greater than zero.");
+      return;
+    }
+
+    const newBatch = {
+      id: `temp-${Date.now()}`,
+      batch_number: newBatchNumber.trim(),
+      manufacture_date: newMfgDate || null,
+      expiry_date: newExpiryDate,
+      quantity: Number(newBatchQty),
+      remaining_quantity: Number(newBatchQty),
+      purchase_price: Number(newBatchPurchasePrice) || purchasePrice,
+      selling_price: Number(newBatchSellingPrice) || sellingPrice,
+      status: "Active",
+    };
+
+    setBatchesList([...batchesList, newBatch]);
+    setNewBatchNumber("");
+    setNewMfgDate("");
+    setNewExpiryDate("");
+    setNewBatchQty(10);
+    setErrorMsg("");
+  };
+
+  const handleRemoveBatch = (index: number) => {
+    const updated = [...batchesList];
+    updated.splice(index, 1);
+    setBatchesList(updated);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !barcode) {
@@ -88,8 +180,8 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
       return;
     }
 
-    if (trackExpiry && openingStock > 0 && (!openingBatchNumber.trim() || !openingExpiryDate)) {
-      setErrorMsg("Batch number and expiry date are required when enabling expiry tracking for existing stock.");
+    if (trackExpiry && batchesList.length === 0 && openingStock > 0) {
+      setErrorMsg("Please create at least one batch when expiry tracking is enabled and opening stock is greater than zero.");
       return;
     }
 
@@ -139,6 +231,9 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
         }
       }
 
+      const finalStockQty = trackExpiry ? calculatedBatchStock : (Number(openingStock) || 0);
+      const openingBatch = trackExpiry && batchesList.length > 0 ? batchesList[0] : null;
+
       const res = await saveProductAction({
         id: initialProduct?.id,
         businessId: activeBusinessId,
@@ -149,12 +244,12 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
         purchasePrice: Number(purchasePrice) || 0,
         sellingPrice: Number(sellingPrice) || 0,
         mrp: Number(sellingPrice) || 0,
-        stockQuantity: Number(openingStock) || 0,
+        stockQuantity: finalStockQty,
         minimumStock: Number(minimumStock) || 10,
         unit: unit.trim(),
         trackExpiry: Boolean(trackExpiry),
-        openingBatchNumber: openingBatchNumber.trim(),
-        openingExpiryDate: openingExpiryDate,
+        openingBatchNumber: openingBatch?.batch_number || "",
+        openingExpiryDate: openingBatch?.expiry_date || "",
         hsnCode: hsnCode.trim(),
         gstPercentage: parsedGst,
         gstTaxCategory: gstTaxCategory,
@@ -189,7 +284,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
         onClick={(e) => e.stopPropagation()}
         style={{
           width: "calc(100% - 24px)",
-          maxWidth: "650px",
+          maxWidth: "700px",
           maxHeight: "calc(100vh - 24px)",
           display: "flex",
           flexDirection: "column",
@@ -218,7 +313,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
               {initialProduct ? "Edit Product" : "Add Product"}
             </h2>
             <p style={{ margin: "4px 0 0", fontSize: "12px", opacity: 0.85 }}>
-              Add a new product to your inventory
+              Add a new product with optional batch inventory management
             </p>
           </div>
 
@@ -441,16 +536,26 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label style={labelStyle}>Opening Stock</label>
+                  <label style={labelStyle}>Opening Stock {trackExpiry ? "(Managed via Batches Below)" : ""}</label>
                   <input
                     type="number"
                     min="0"
-                    required
-                    value={openingStock}
+                    required={!trackExpiry}
+                    disabled={trackExpiry}
+                    value={trackExpiry ? calculatedBatchStock : openingStock}
                     onChange={(e) => setOpeningStock(Number(e.target.value))}
                     placeholder="0"
-                    style={inputStyle}
+                    style={{
+                      ...inputStyle,
+                      background: trackExpiry ? "#F1F5F9" : "#FFFFFF",
+                      color: trackExpiry ? "#64748B" : "#0F172A",
+                    }}
                   />
+                  {trackExpiry && (
+                    <span style={{ fontSize: "10px", color: "#2563EB", fontWeight: 700, marginTop: "4px", display: "block" }}>
+                      Stock is automatically calculated as the sum of valid batch quantities ({calculatedBatchStock}).
+                    </span>
+                  )}
                 </div>
 
                 <div>
@@ -509,41 +614,166 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
               </div>
 
               <p style={{ fontSize: "11px", color: "#78350F", margin: "0 0 12px 0" }}>
-                Enables First-Expired, First-Out (FEFO) batch inventory allocation at checkout and expiry alert tracking.
+                Enables First-Expired, First-Out (FEFO) batch inventory allocation at checkout and batch stock quantity management.
               </p>
 
               {trackExpiry && (
-                <div style={{ display: "grid", gap: "12px", paddingTop: "8px", borderTop: "1px border-dashed #FCD34D" }}>
-                  {openingStock > 0 && (
-                    <div style={{ padding: "8px 12px", background: "#FEF3C7", borderRadius: "8px", fontSize: "11px", color: "#92400E", fontWeight: 600 }}>
-                      ⚠️ <strong>Opening Stock Assignment:</strong> Please specify batch number and expiry date to assign your opening stock ({openingStock} {unit}) to an initial batch.
-                    </div>
-                  )}
+                <div style={{ display: "grid", gap: "16px", paddingTop: "8px", borderTop: "1px dashed #FCD34D" }}>
+                  {/* BATCH CREATION SECTION */}
+                  <div style={{ background: "#FEF3C7", borderRadius: "10px", padding: "12px", border: "1px solid #FCD34D" }}>
+                    <h4 style={{ fontSize: "12px", fontWeight: 800, color: "#92400E", margin: "0 0 10px 0", textTransform: "uppercase" }}>
+                      Create New Batch
+                    </h4>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label style={labelStyle}>Batch Number *</label>
-                      <input
-                        type="text"
-                        required={trackExpiry && openingStock > 0}
-                        placeholder="e.g. BATCH-2025-01"
-                        value={openingBatchNumber}
-                        onChange={(e) => setOpeningBatchNumber(e.target.value)}
-                        style={inputStyle}
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" style={{ marginBottom: "10px" }}>
+                      <div>
+                        <label style={labelStyle}>Batch Number *</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. BATCH-A"
+                          value={newBatchNumber}
+                          onChange={(e) => setNewBatchNumber(e.target.value)}
+                          style={inputStyle}
+                        />
+                      </div>
+
+                      <div>
+                        <label style={labelStyle}>Manufacturing Date</label>
+                        <input
+                          type="date"
+                          value={newMfgDate}
+                          onChange={(e) => setNewMfgDate(e.target.value)}
+                          style={inputStyle}
+                        />
+                      </div>
+
+                      <div>
+                        <label style={labelStyle}>Expiry Date *</label>
+                        <input
+                          type="date"
+                          value={newExpiryDate}
+                          onChange={(e) => setNewExpiryDate(e.target.value)}
+                          style={inputStyle}
+                        />
+                      </div>
                     </div>
 
-                    <div>
-                      <label style={labelStyle}>Expiry Date *</label>
-                      <input
-                        type="date"
-                        required={trackExpiry && openingStock > 0}
-                        min={new Date().toISOString().split("T")[0]}
-                        value={openingExpiryDate}
-                        onChange={(e) => setOpeningExpiryDate(e.target.value)}
-                        style={inputStyle}
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3" style={{ marginBottom: "12px" }}>
+                      <div>
+                        <label style={labelStyle}>Batch Quantity *</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={newBatchQty}
+                          onChange={(e) => setNewBatchQty(Number(e.target.value))}
+                          style={inputStyle}
+                        />
+                      </div>
+
+                      <div>
+                        <label style={labelStyle}>Purchase Rate ₹</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={newBatchPurchasePrice}
+                          onChange={(e) => setNewBatchPurchasePrice(Number(e.target.value))}
+                          style={inputStyle}
+                        />
+                      </div>
+
+                      <div>
+                        <label style={labelStyle}>Selling Price ₹</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={newBatchSellingPrice}
+                          onChange={(e) => setNewBatchSellingPrice(Number(e.target.value))}
+                          style={inputStyle}
+                        />
+                      </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={handleAddBatch}
+                      style={{
+                        padding: "8px 16px",
+                        background: "#D97706",
+                        color: "#FFFFFF",
+                        border: "none",
+                        borderRadius: "8px",
+                        fontSize: "12px",
+                        fontWeight: 800,
+                        cursor: "pointer",
+                      }}
+                    >
+                      + Save Batch
+                    </button>
+                  </div>
+
+                  {/* EXISTING BATCHES MANAGEMENT TABLE */}
+                  <div>
+                    <h4 style={{ fontSize: "12px", fontWeight: 800, color: "#92400E", margin: "0 0 8px 0", textTransform: "uppercase" }}>
+                      Batches ({batchesList.length}) — Total Stock: {calculatedBatchStock} {unit}
+                    </h4>
+
+                    {batchesList.length === 0 ? (
+                      <p style={{ fontSize: "11px", color: "#B45309", fontStyle: "italic", margin: 0 }}>
+                        No batches created yet. Add at least one batch above.
+                      </p>
+                    ) : (
+                      <div style={{ overflowX: "auto", background: "#FFFFFF", borderRadius: "10px", border: "1px solid #FCD34D" }}>
+                        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "11px", textAlign: "left" }}>
+                          <thead>
+                            <tr style={{ background: "#FEF9C3", borderBottom: "1px solid #FCD34D", color: "#78350F" }}>
+                              <th style={{ padding: "8px" }}>Batch #</th>
+                              <th style={{ padding: "8px" }}>Mfg Date</th>
+                              <th style={{ padding: "8px" }}>Expiry Date</th>
+                              <th style={{ padding: "8px" }}>Qty</th>
+                              <th style={{ padding: "8px" }}>Price (P/S)</th>
+                              <th style={{ padding: "8px" }}>Status</th>
+                              <th style={{ padding: "8px", textAlign: "right" }}>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {batchesList.map((b, idx) => (
+                              <tr key={b.id || idx} style={{ borderBottom: "1px solid #FEF3C7" }}>
+                                <td style={{ padding: "8px", fontWeight: 700, color: "#78350F" }}>{b.batch_number}</td>
+                                <td style={{ padding: "8px" }}>{b.manufacture_date || "—"}</td>
+                                <td style={{ padding: "8px", fontWeight: 700, color: new Date(b.expiry_date) < new Date() ? "#DC2626" : "#16A34A" }}>
+                                  {b.expiry_date}
+                                </td>
+                                <td style={{ padding: "8px", fontWeight: 800 }}>{b.quantity || b.remaining_quantity}</td>
+                                <td style={{ padding: "8px" }}>₹{b.purchase_price} / ₹{b.selling_price}</td>
+                                <td style={{ padding: "8px" }}>
+                                  <span style={{
+                                    padding: "2px 6px",
+                                    borderRadius: "4px",
+                                    fontSize: "9px",
+                                    fontWeight: 800,
+                                    background: new Date(b.expiry_date) < new Date() ? "#FEE2E2" : "#DCFCE7",
+                                    color: new Date(b.expiry_date) < new Date() ? "#DC2626" : "#16A34A",
+                                  }}>
+                                    {new Date(b.expiry_date) < new Date() ? "Expired" : "Active"}
+                                  </span>
+                                </td>
+                                <td style={{ padding: "8px", textAlign: "right" }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveBatch(idx)}
+                                    style={{ background: "none", border: "none", color: "#DC2626", cursor: "pointer", fontWeight: 700, fontSize: "11px" }}
+                                  >
+                                    Remove
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
