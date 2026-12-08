@@ -173,13 +173,14 @@ export function SharedDashboardLayout({
             style={{
               display: "flex",
               alignItems: "center",
-              gap: "12px",
+              gap: "8px",
             }}
+            className="min-w-0 mr-2"
           >
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="hamburger-btn"
+              className="hamburger-btn shrink-0"
               style={{
                 ...styles.hamburgerBtn,
                 position: "relative",
@@ -191,20 +192,20 @@ export function SharedDashboardLayout({
               ☰
             </button>
 
-            <div>
-              <div style={styles.pageTitle}>{pageTitle}</div>
-              <div style={styles.pageSubtitle}>
+            <div className="min-w-0">
+              <div style={styles.pageTitle} className="text-lg sm:text-[22px] truncate">{pageTitle}</div>
+              <div style={styles.pageSubtitle} className="text-[11px] sm:text-[13px] truncate">
                 {businessName} • Welcome back, {userName}
               </div>
             </div>
           </div>
 
-          <div style={styles.headerRight}>
+          <div style={styles.headerRight} className="gap-2 sm:gap-3 shrink-0">
             {onAddProduct && (
               <button
                 type="button"
                 onClick={onAddProduct}
-                className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs rounded-xl shadow-md transition cursor-pointer flex items-center gap-1.5 shrink-0"
+                className="px-2.5 sm:px-4 py-2 sm:py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[11px] sm:text-xs rounded-xl shadow-md transition cursor-pointer flex items-center gap-1 shrink-0"
               >
                 <span>＋ Add Product</span>
               </button>
@@ -212,12 +213,13 @@ export function SharedDashboardLayout({
             <button
               type="button"
               style={styles.profileButton}
+              className="px-2 py-1.5 sm:px-3 sm:py-1.5 shrink-0"
               onClick={() => go("/dashboard/settings")}
             >
               <div style={styles.avatar}>
                 {(userName || "A").charAt(0).toUpperCase()}
               </div>
-              <div style={styles.profileText}>
+              <div style={styles.profileText} className="hidden sm:block">
                 <strong>{role || "Unknown"}</strong>
                 <span>{businessName}</span>
               </div>
