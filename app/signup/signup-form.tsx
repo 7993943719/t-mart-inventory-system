@@ -63,19 +63,19 @@ export default function SignupForm({ error, message }: Props) {
       {/* Center Signup Card */}
       <div style={{ width: "100%", maxWidth: "420px", background: "#ffffff", borderRadius: "24px", boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.25)", border: "1px solid rgba(255, 255, 255, 0.2)", padding: "40px", position: "relative", zIndex: 10, boxSizing: "border-box" }} className="sm:p-10 p-6">
 
-        {/* T MART Logo */}
+        {/* TWEB Logo */}
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", marginBottom: "20px" }}>
           <div style={{ width: "56px", height: "56px", background: "linear-gradient(135deg, #2563eb 0%, #7c3aed 100%)", borderRadius: "16px", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 10px 15px -3px rgba(37, 99, 235, 0.3)", marginBottom: "12px" }}>
             <Store style={{ width: "28px", height: "28px", color: "#ffffff" }} />
           </div>
-          <h1 style={{ fontSize: "20px", fontWeight: 900, color: "#0f172a", letterSpacing: "0.05em", margin: 0 }}>T MART</h1>
+          <h1 style={{ fontSize: "20px", fontWeight: 900, color: "#0f172a", letterSpacing: "0.05em", margin: 0 }}>TWEB</h1>
           <p style={{ fontSize: "11px", fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.1em", marginTop: "2px" }}>Business Management Platform</p>
         </div>
 
         {/* Signup Header */}
         <div style={{ textAlign: "center", marginBottom: "20px" }}>
           <h2 style={{ fontSize: "22px", fontWeight: 900, color: "#0f172a", margin: "0 0 4px 0" }}>Create Your Account</h2>
-          <p style={{ fontSize: "13px", color: "#64748b", fontWeight: 500, margin: 0 }}>Start managing your business with T MART</p>
+          <p style={{ fontSize: "13px", color: "#64748b", fontWeight: 500, margin: 0 }}>Start managing your business with TWEB</p>
         </div>
 
         {/* Error / Success Alerts */}
@@ -231,7 +231,7 @@ export default function SignupForm({ error, message }: Props) {
             </Link>
           </p>
           <p style={{ fontSize: "10px", color: "#94a3b8", fontWeight: 600, margin: 0, letterSpacing: "0.02em" }}>
-            T MART • Business Management Platform
+            TWEB • Business Management Platform
           </p>
         </div>
 
