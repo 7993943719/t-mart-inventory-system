@@ -16,6 +16,7 @@ import {
   UserCheck,
   Truck,
   Share2,
+  MoreHorizontal,
   Building,
 } from "lucide-react";
 
@@ -142,20 +143,20 @@ export function SharedDashboardLayout({
             <strong style={{ color: "#334155" }}>{userName}</strong> ({role || "Unknown"})
           </div>
 
-          {/* Invite & Share App Link */}
+          {/* More Menu Link */}
           <button
             type="button"
             onClick={() => go("/dashboard/more")}
             style={styles.shareAppButton}
           >
-            <Share2
+            <MoreHorizontal
               style={{
                 width: "18px",
                 height: "18px",
                 flexShrink: 0,
               }}
             />
-            <span>Invite & Share App</span>
+            <span>More</span>
           </button>
 
           <form action={logout} style={{ marginTop: "8px" }}>
