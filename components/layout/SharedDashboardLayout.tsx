@@ -25,6 +25,7 @@ interface Props {
   role?: string;
   isOwner?: boolean;
   pageTitle?: string;
+  pageSubtitle?: string;
   onAddProduct?: () => void;
   children: React.ReactNode;
 }
@@ -35,6 +36,7 @@ export function SharedDashboardLayout({
   role = "",
   isOwner: isOwnerProp = false,
   pageTitle = "Dashboard",
+  pageSubtitle,
   onAddProduct,
   children,
 }: Props) {
@@ -195,7 +197,7 @@ export function SharedDashboardLayout({
             <div className="min-w-0">
               <div style={styles.pageTitle} className="text-lg sm:text-[22px] truncate">{pageTitle}</div>
               <div style={styles.pageSubtitle} className="text-[11px] sm:text-[13px] truncate">
-                {businessName} • Welcome back, {userName}
+                {pageSubtitle !== undefined ? pageSubtitle : `${businessName} • Welcome back, ${userName}`}
               </div>
             </div>
           </div>

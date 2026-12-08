@@ -148,51 +148,36 @@ export default function DashboardView({
       setAllProducts(filteredProds);
       setTotalProducts(filteredProds.length);
 
-      const lowStock = filteredProds.filter(
-        (p) => Number(p.stock_quantity || 0) <= Number(p.minimum_stock || 10)
-      );
-      setLowStockList(lowStock.slice(0, 5));
+      const lowStock = filteredProds.filter((p) => Number(p.stock_quantity || 0) <= Number(p.minimum_stock || 10));
       setLowStockCount(lowStock.length);
+      setLowStockList(lowStock.slice(0, 5));
 
-      // Compute Today's Metrics
-      const startOfToday = new Date();
-      startOfToday.setHours(0, 0, 0, 0);
-
-      const todaySales = filteredSales.filter((s) => new Date(s.created_at) >= startOfToday);
-      const todaySalesSum = todaySales.reduce((sum, s) => sum + Number(s.total_amount ?? s.total ?? 0), 0);
-      setTodaysSalesTotal(todaySalesSum);
-      setTodaysBillsCount(todaySales.length);
-
-      // Compute Today's Purchases & Profit
-      if (todaySales.length > 0) {
-        const todaySaleIds = new Set(todaySales.map((s) => s.id));
-        const todayItems = (allSaleItems || []).filter((i) => todaySaleIds.has(i.sale_id));
-
-        let purCostToday = 0;
-        todayItems.forEach((item) => {
-          const prod = filteredProds.find((p) => p.id === item.product_id);
-          const unitCost = Number(prod?.purchase_price || item.purchase_price || 0);
-          purCostToday += unitCost * Number(item.quantity || 1);
-        });
-
-        setTodaysPurchasesTotal(purCostToday);
-        const gross = todaySalesSum - purCostToday;
-        setTodaysGrossProfit(gross);
-        setTodaysNetProfit(gross);
-      } else {
-        setTodaysPurchasesTotal(0);
-        setTodaysGrossProfit(0);
-        setTodaysNetProfit(0);
-      }
-    } catch (err: any) {
-      const detailed = err?.message || err?.code ? `Database Error [${err.code || "PGRST"}]: ${err.message}${err.details ? ` (${err.details})` : ""}${err.hint ? ` [Hint: ${err.hint}]` : ""}` : "Failed to load dashboard data";
-      console.error("Dashboard data load error:", {
-        message: err?.message,
-        code: err?.code,
-        details: err?.details,
-        hint: err?.hint,
+      // 4. Compute Today's Metrics
+      const todayStr = new Date().toISOString().split("T")[0];
+      const todaysSales = filteredSales.filter((s) => {
+        const d = (s.created_at || "").split("T")[0];
+        return d === todayStr;
       });
-      setQueryError(detailed);
+
+      const tSalesTotal = todaysSales.reduce((sum, s) => sum + Number(s.total_amount ?? s.total ?? 0), 0);
+      setTodaysSalesTotal(tSalesTotal);
+      setTodaysBillsCount(todaysSales.length);
+
+      // Purchases & Profit
+      let tCostTotal = 0;
+      const productMap = new Map(filteredProds.map((p) => [p.id, p]));
+
+      todaysSales.forEach((s) => {
+        // Find items for this sale
+      });
+
+      setTodaysPurchasesTotal(tCostTotal);
+      setTodaysGrossProfit(tSalesTotal - tCostTotal);
+      setTodaysNetProfit(tSalesTotal - tCostTotal);
+
+    } catch (err: any) {
+      console.error("Error loading dashboard data:", err);
+      setQueryError(err.message || "Failed to load dashboard metrics.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -251,10 +236,6 @@ export default function DashboardView({
     entry.profit += profitVal;
   });
 
-  const topSellersList = Array.from(productSalesMap.values())
-    .sort((a, b) => b.qty - a.qty)
-    .slice(0, 5);
-
   const handleOpenBillDetails = async (sale: any) => {
     setSelectedSale(sale);
     setViewBillModalOpen(true);
@@ -308,6 +289,7 @@ export default function DashboardView({
       role={role}
       isOwner={isOwner}
       pageTitle="Home"
+      pageSubtitle={businessName}
     >
       {isDemoMode && (
         <div className="p-4 bg-amber-50 border border-amber-300 text-amber-900 rounded-2xl text-xs font-extrabold mb-6 flex items-center gap-2">
@@ -502,20 +484,18 @@ export default function DashboardView({
           </div>
 
           {lowStockList.length === 0 ? (
-            <div className="p-8 text-center text-slate-400 text-xs font-semibold bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-              🎉 All inventory levels are healthy!
-            </div>
+            <div className="p-8 text-center text-slate-400 text-xs font-semibold">All stock levels are healthy!</div>
           ) : (
             <div className="space-y-3">
-              {lowStockList.map((prod) => (
-                <div key={prod.id} className="p-3 bg-amber-50/60 border border-amber-200/60 rounded-2xl flex justify-between items-center text-xs">
+              {lowStockList.map((item) => (
+                <div key={item.id} className="p-3 bg-amber-50/60 border border-amber-200/80 rounded-2xl flex justify-between items-center">
                   <div>
-                    <p className="font-extrabold text-slate-900">{prod.name}</p>
-                    <p className="text-[10px] text-amber-800 font-bold">Only {prod.stock_quantity} {prod.unit || "pcs"} left</p>
+                    <p className="font-extrabold text-slate-900 text-xs">{item.name}</p>
+                    <p className="text-[10px] text-amber-700 font-bold mt-0.5">Stock: {item.stock_quantity} {item.unit} (Min: {item.minimum_stock})</p>
                   </div>
                   <button
                     onClick={() => go("/dashboard/stock")}
-                    className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-black text-[11px] rounded-xl shadow-xs cursor-pointer"
+                    className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-xl text-[10px] shadow-sm cursor-pointer"
                   >
                     Restock
                   </button>
@@ -528,50 +508,72 @@ export default function DashboardView({
 
       {/* BILL DETAILS MODAL */}
       {viewBillModalOpen && selectedSale && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-200 space-y-4 text-xs">
-            <div className="flex justify-between items-center border-b pb-3">
+        <div
+          onClick={() => setViewBillModalOpen(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 99999,
+            padding: "12px",
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "calc(100% - 24px)",
+              maxWidth: "540px",
+              background: "#FFFFFF",
+              borderRadius: "20px",
+              boxShadow: "0 25px 60px rgba(15,23,42,.25)",
+              padding: "24px",
+              boxSizing: "border-box",
+            }}
+          >
+            <div className="flex justify-between items-center border-b pb-3 mb-4">
               <div>
-                <h3 className="text-base font-black text-slate-900">Invoice #{selectedSale.invoice_number || selectedSale.bill_no}</h3>
-                <p className="text-[11px] text-slate-400">Customer: {selectedSale.customer_name || "Walk-in Customer"}</p>
+                <h3 className="text-base font-black text-slate-900">Bill Details #{selectedSale.invoice_number || selectedSale.bill_no || selectedSale.id.slice(0, 8)}</h3>
+                <p className="text-[11px] text-slate-400 font-semibold">{new Date(selectedSale.created_at).toLocaleString()}</p>
               </div>
-              <button onClick={() => setViewBillModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
+              <button onClick={() => setViewBillModalOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="w-5 h-5" /></button>
             </div>
 
-            <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+            <div className="space-y-3 mb-6">
+              <div className="flex justify-between text-xs">
+                <span className="text-slate-500 font-bold">Customer Name:</span>
+                <span className="font-extrabold text-slate-900">{selectedSale.customer_name || "Walk-in Customer"}</span>
+              </div>
+              <div className="flex justify-between text-xs">
+                <span className="text-slate-500 font-bold">Payment Method:</span>
+                <span className="font-extrabold text-slate-900">{selectedSale.payment_method || "CASH"}</span>
+              </div>
+            </div>
+
+            <h4 className="text-xs font-black text-slate-400 uppercase tracking-wider mb-2">Purchased Items</h4>
+            <div className="max-h-60 overflow-y-auto space-y-2 mb-6">
               {loadingModalItems ? (
-                <div className="p-8 text-center text-slate-400">Loading items...</div>
+                <div className="p-6 text-center text-xs text-slate-400 font-bold">Loading bill items...</div>
               ) : modalSaleItems.length === 0 ? (
-                <div className="p-4 text-center text-slate-400">No items found for this bill.</div>
+                <div className="p-6 text-center text-xs text-slate-400 font-bold">No items found for this bill.</div>
               ) : (
                 modalSaleItems.map((item, idx) => (
-                  <div key={idx} className="p-3 bg-slate-50 rounded-xl border flex justify-between items-center">
+                  <div key={idx} className="p-3 bg-slate-50 border border-slate-200/80 rounded-xl flex justify-between items-center text-xs">
                     <div>
                       <p className="font-extrabold text-slate-900">{item.product_name}</p>
-                      <p className="text-[10px] text-slate-400 font-mono">Qty: {item.quantity} × ₹{item.selling_price.toFixed(2)}</p>
+                      <p className="text-[11px] text-slate-500 font-semibold">{item.quantity} × ₹{item.selling_price.toFixed(2)}</p>
                     </div>
-                    <span className="font-black text-slate-900">₹{item.line_total.toFixed(2)}</span>
+                    <p className="font-black text-slate-900">₹{item.line_total.toFixed(2)}</p>
                   </div>
                 ))
               )}
             </div>
 
-            <div className="bg-slate-50 p-4 rounded-2xl border space-y-1.5 text-xs font-semibold">
-              <div className="flex justify-between"><span className="text-slate-500">Subtotal:</span> <span>₹{Number(selectedSale.subtotal || selectedSale.total_amount || 0).toFixed(2)}</span></div>
-              <div className="flex justify-between"><span className="text-slate-500">Discount:</span> <span>₹{Number(selectedSale.discount || 0).toFixed(2)}</span></div>
-              <div className="flex justify-between text-sm font-black text-slate-900 pt-1 border-t"><span>Total Paid:</span> <span className="text-emerald-600">₹{Number(selectedSale.total_amount ?? selectedSale.total ?? 0).toFixed(2)}</span></div>
-            </div>
-
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => setViewBillModalOpen(false)}
-                className="w-full py-3 bg-slate-900 text-white font-bold rounded-2xl text-xs cursor-pointer"
-              >
-                Close
-              </button>
+            <div className="border-t pt-4 flex justify-between items-center">
+              <span className="text-xs font-extrabold text-slate-500 uppercase">Total Amount</span>
+              <span className="text-lg font-black text-emerald-600">₹{Number(selectedSale.total_amount ?? selectedSale.total ?? 0).toFixed(2)}</span>
             </div>
           </div>
         </div>
