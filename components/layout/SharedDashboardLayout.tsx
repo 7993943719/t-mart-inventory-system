@@ -201,15 +201,6 @@ export function SharedDashboardLayout({
           </div>
 
           <div style={styles.headerRight} className="gap-2 sm:gap-3 shrink-0">
-            {onAddProduct && (
-              <button
-                type="button"
-                onClick={onAddProduct}
-                className="px-2.5 sm:px-4 py-2 sm:py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[11px] sm:text-xs rounded-xl shadow-md transition cursor-pointer flex items-center gap-1 shrink-0"
-              >
-                <span>＋ Add Product</span>
-              </button>
-            )}
             <button
               type="button"
               style={styles.profileButton}

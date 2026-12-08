@@ -352,37 +352,56 @@ export default function ProductsPage() {
       userName={userName}
       role={role}
       pageTitle="Products"
-      onAddProduct={openAddProduct}
     >
       <div className="space-y-6">
-        {/* HEADER STATS */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
-            <div>
-              <p className="text-xs font-bold text-slate-500 uppercase">Total Products</p>
-              <p className="text-2xl font-black text-slate-900 mt-1">{totalProducts}</p>
+        {/* PRODUCTS SECTION HEADER */}
+        <div className="bg-indigo-600 rounded-3xl p-4 sm:p-6 text-white shadow-lg flex flex-row justify-between items-center gap-3 sm:gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xl sm:text-2xl shrink-0">📦</span>
+              <h1 className="text-lg sm:text-2xl font-black m-0 truncate">Products</h1>
             </div>
-            <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center font-bold text-lg">
+            <p className="text-[11px] sm:text-xs text-indigo-100 mt-1 font-medium line-clamp-2 sm:line-clamp-none">
+              Manage inventory items, barcodes, prices, and stock adjustments for {businessName}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={openAddProduct}
+            className="px-3 py-2 sm:px-5 sm:py-3 bg-white text-indigo-600 hover:bg-indigo-50 font-black text-[11px] sm:text-xs rounded-xl sm:rounded-2xl shadow-md transition cursor-pointer flex items-center gap-1.5 sm:gap-2 shrink-0"
+          >
+            <span>＋ Add Product</span>
+          </button>
+        </div>
+
+        {/* SUMMARY CARDS */}
+        <div className="grid grid-cols-3 gap-2 sm:gap-4">
+          <div className="bg-white p-3 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1 sm:gap-2">
+            <div>
+              <p className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-tight">Total</p>
+              <p className="text-base sm:text-2xl font-black text-slate-900 mt-0.5">{totalProducts}</p>
+            </div>
+            <div className="w-7 h-7 sm:w-12 sm:h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center font-bold text-xs sm:text-lg shrink-0">
               📦
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+          <div className="bg-white p-3 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1 sm:gap-2">
             <div>
-              <p className="text-xs font-bold text-slate-500 uppercase">In Stock</p>
-              <p className="text-2xl font-black text-emerald-600 mt-1">{inStockCount}</p>
+              <p className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-tight">In Stock</p>
+              <p className="text-base sm:text-2xl font-black text-emerald-600 mt-0.5">{inStockCount}</p>
             </div>
-            <div className="w-12 h-12 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center font-bold text-lg">
+            <div className="w-7 h-7 sm:w-12 sm:h-12 bg-emerald-50 text-emerald-600 rounded-xl flex items-center justify-center font-bold text-xs sm:text-lg shrink-0">
               ✅
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+          <div className="bg-white p-3 sm:p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1 sm:gap-2">
             <div>
-              <p className="text-xs font-bold text-slate-500 uppercase">Low Stock</p>
-              <p className="text-2xl font-black text-amber-600 mt-1">{lowStockCount}</p>
+              <p className="text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-tight">Low Stock</p>
+              <p className="text-base sm:text-2xl font-black text-amber-600 mt-0.5">{lowStockCount}</p>
             </div>
-            <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center font-bold text-lg">
+            <div className="w-7 h-7 sm:w-12 sm:h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center font-bold text-xs sm:text-lg shrink-0">
               ⚠️
             </div>
           </div>
@@ -406,8 +425,8 @@ export default function ProductsPage() {
         {/* CONTROLS & TABLE CARD */}
         <div className="bg-white rounded-3xl border border-slate-200 shadow-xl overflow-hidden">
           {/* SEARCH & FILTERS BAR */}
-          <div className="p-6 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-center gap-4">
-            <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+          <div className="p-4 sm:p-6 border-b border-slate-100 flex flex-col sm:flex-row justify-between items-center gap-4">
+            <div className="flex flex-col sm:flex-row flex-wrap items-center gap-3 w-full">
               <input
                 type="text"
                 placeholder="Search products or SKU..."
@@ -416,34 +435,36 @@ export default function ProductsPage() {
                 className="w-full sm:w-64 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold outline-none focus:border-indigo-600"
               />
 
-              <select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-indigo-600"
-              >
-                <option value="all">All Categories</option>
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>{cat}</option>
-                ))}
-              </select>
+              <div className="grid grid-cols-2 gap-2 w-full sm:w-auto">
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-indigo-600"
+                >
+                  <option value="all">All Categories</option>
+                  {categories.map((cat) => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
 
-              <select
-                value={stockFilter}
-                onChange={(e) => setStockFilter(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-indigo-600"
-              >
-                <option value="all">All Stock Status</option>
-                <option value="in_stock">In Stock</option>
-                <option value="low_stock">Low Stock</option>
-                <option value="out_of_stock">Out of Stock</option>
-              </select>
+                <select
+                  value={stockFilter}
+                  onChange={(e) => setStockFilter(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-indigo-600"
+                >
+                  <option value="all">All Stock Status</option>
+                  <option value="in_stock">In Stock</option>
+                  <option value="low_stock">Low Stock</option>
+                  <option value="out_of_stock">Out of Stock</option>
+                </select>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+            <div className="flex items-center gap-2 w-full sm:w-auto justify-end shrink-0">
               <button
                 type="button"
                 onClick={() => setManageCategoriesOpen(true)}
-                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs rounded-xl transition cursor-pointer"
+                className="w-full sm:w-auto px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs rounded-xl transition cursor-pointer text-center"
               >
                 Manage Categories
               </button>
