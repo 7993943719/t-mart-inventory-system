@@ -241,7 +241,7 @@ export default function StockPage() {
 
       const [prodsRes, movementsRes, billsDataRes] = await Promise.all([
         supabase.rpc("get_business_products", { p_business_id: activeBizId }),
-        supabase.from("stock_movements").select("*").eq("business_id", activeBizId).order("created_at", { ascending: false }).limit(100),
+        supabase.from("stock_movements").select("id, business_id, product_id, quantity_change, movement_type, notes, supplier, reference, movement_date, created_at, created_by").eq("business_id", activeBizId).order("created_at", { ascending: false }).limit(100),
         supabase.from("purchase_bills").select("invoice_no").eq("business_id", activeBizId),
       ]);
 

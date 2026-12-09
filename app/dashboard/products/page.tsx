@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { SharedDashboardLayout } from "@/components/layout/SharedDashboardLayout";
 import { createClient } from "@/lib/supabase/client";
+import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { Product, ProductBatch } from "@/lib/types";
 import { AddProductModal } from "@/components/dashboard/AddProductModal";
@@ -11,6 +12,7 @@ import { createCategoryAction, updateCategoryAction, deleteCategoryAction } from
 
 export default function ProductsPage() {
   const [supabase] = useState(() => createClient());
+  const router = useRouter();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -505,8 +507,12 @@ export default function ProductsPage() {
                     const min = Number(p.minimum_stock || 10);
 
                     return (
-                      <tr key={p.id} className="hover:bg-slate-50">
-                        <td className="p-4 font-bold text-slate-900">{p.name}</td>
+                      <tr
+                        key={p.id}
+                        onClick={() => router.push(`/dashboard/products/${p.id}`)}
+                        className="hover:bg-slate-50 cursor-pointer"
+                      >
+                        <td className="p-4 font-bold text-slate-900 underline decoration-indigo-300 hover:text-indigo-600 transition">{p.name}</td>
                         <td className="p-4 font-mono text-[11px] text-slate-500">{p.barcode}</td>
                         <td className="p-4">{p.category}</td>
                         {isOwnerOrAdmin && <td className="p-4 text-slate-600">₹{p.purchase_price}</td>}
@@ -529,7 +535,7 @@ export default function ProductsPage() {
                               : "In Stock"}
                           </span>
                         </td>
-                        <td className="p-4 text-right space-x-1.5">
+                        <td className="p-4 text-right space-x-1.5" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             onClick={() => openAdjustStock(p)}
