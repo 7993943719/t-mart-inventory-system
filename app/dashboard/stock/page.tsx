@@ -774,6 +774,19 @@ export default function StockPage() {
           </div>
         </div>
 
+        {workflowState === "main" && (
+          <div className="hidden">
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              ref={fileInputRef}
+              onChange={handleFileCapture}
+              className="hidden"
+            />
+          </div>
+        )}
+
         {successMsg && (
           <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl text-xs font-bold flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -791,132 +804,6 @@ export default function StockPage() {
         {/* WORKFLOW VIEW: MAIN DASHBOARD */}
         {workflowState === "main" && (
           <div className="space-y-6">
-            {/* SEARCH & FILTERS */}
-            <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="relative flex-1 w-full">
-                <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Search products by name or barcode..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-emerald-600 h-11"
-                />
-              </div>
-
-              <div className="flex gap-2 w-full sm:w-auto">
-                <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-700 outline-none w-full sm:w-auto h-11"
-                >
-                  {categories.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-700 outline-none w-full sm:w-auto h-11"
-                >
-                  <option value="ALL">All Status</option>
-                  <option value="IN_STOCK">In Stock</option>
-                  <option value="LOW_STOCK">Low Stock</option>
-                  <option value="OUT_OF_STOCK">Out of Stock</option>
-                </select>
-              </div>
-            </div>
-
-            {/* PRODUCT STOCK TABLE */}
-            {loading ? (
-              <div className="p-12 text-center text-xs text-slate-400">Loading stock data from Supabase...</div>
-            ) : filteredProducts.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-dashed border-slate-200 p-12 text-center space-y-3 shadow-xs">
-                <Package className="w-10 h-10 text-slate-300 mx-auto" />
-                <h3 className="text-sm font-bold text-slate-800">No products found</h3>
-                <p className="text-xs text-slate-400">Add products to your catalog to track stock.</p>
-              </div>
-            ) : (
-              <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
-                <div className="p-5 border-b border-slate-200 flex justify-between items-center">
-                  <h3 className="font-extrabold text-slate-900 text-base">Product Stock Table</h3>
-                  <span className="text-xs font-bold text-slate-400">{filteredProducts.length} items</span>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs text-slate-600">
-                    <thead className="bg-slate-50 text-[11px] text-slate-500 uppercase border-b border-slate-200">
-                      <tr>
-                        <th className="p-4">Product</th>
-                        <th className="p-4">Barcode</th>
-                        <th className="p-4">Category</th>
-                        <th className="p-4">Current Stock</th>
-                        <th className="p-4">Low Stock Level</th>
-                        <th className="p-4">Status</th>
-                        <th className="p-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredProducts.map((p) => {
-                        const qty = Number(p.stock_quantity || 0);
-                        const min = Number(p.minimum_stock || 10);
-                        const isOut = qty === 0;
-                        const isLow = qty > 0 && qty <= min;
-
-                        return (
-                          <tr key={p.id} className="hover:bg-slate-50">
-                            <td className="p-4 font-extrabold text-slate-900">{p.name}</td>
-                            <td className="p-4 font-mono text-[11px] text-slate-500">{p.barcode || "N/A"}</td>
-                            <td className="p-4">{p.category}</td>
-                            <td className="p-4 font-black text-slate-900">{qty} {p.unit}</td>
-                            <td className="p-4 text-slate-500">{min} {p.unit}</td>
-                            <td className="p-4">
-                              <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase ${isOut ? "bg-rose-100 text-rose-700" : isLow ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"}`}>
-                                {isOut ? "Out of Stock" : isLow ? "Low Stock" : "In Stock"}
-                              </span>
-                            </td>
-                            <td className="p-4 text-right space-x-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setViewProduct(p);
-                                  setViewProductModalOpen(true);
-                                }}
-                                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold rounded-xl text-xs transition cursor-pointer"
-                              >
-                                View
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedProduct(p);
-                                  setAddStockModalOpen(true);
-                                }}
-                                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-extrabold rounded-xl text-xs transition cursor-pointer"
-                              >
-                                + Add Stock
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedProduct(p);
-                                  setAddStockModalOpen(true);
-                                }}
-                                className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 font-extrabold rounded-xl text-xs transition cursor-pointer"
-                              >
-                                Adjust Stock
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
             {/* STOCK MOVEMENT HISTORY SECTION */}
             <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
               <div className="flex justify-between items-center">
