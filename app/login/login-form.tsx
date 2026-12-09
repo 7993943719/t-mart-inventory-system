@@ -266,17 +266,6 @@ export default function LoginForm({ error, message }: Props) {
 
         {/* Login Header */}
         <div style={{ textAlign: "center", marginBottom: "24px" }}>
-          <h2
-            style={{
-              fontSize: "22px",
-              fontWeight: 900,
-              color: "#0f172a",
-              margin: "0 0 4px 0",
-            }}
-          >
-            Welcome Back
-          </h2>
-
           <p
             style={{
               fontSize: "13px",
