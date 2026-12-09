@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { Product } from "@/lib/types";
+import { useRouter } from "next/navigation";
 import { Loader2, X, ArrowUpRight, ArrowDownLeft, ShieldCheck, Layers, Plus } from "lucide-react";
 
 interface AdjustStockModalProps {
@@ -15,6 +16,7 @@ interface AdjustStockModalProps {
 
 export function AdjustStockModal({ onClose, onSuccess, product, businessId, isOwnerOrAdmin }: AdjustStockModalProps) {
   const [supabase] = useState(() => createClient());
+  const router = useRouter();
   const [mode, setMode] = useState<"increase" | "decrease">("increase");
 
   // Common fields
@@ -30,9 +32,6 @@ export function AdjustStockModal({ onClose, onSuccess, product, businessId, isOw
   // Increase Batch Mode: "existing" or "new"
   const [increaseBatchOption, setIncreaseBatchOption] = useState<"existing" | "new">("existing");
   const [selectedIncreaseBatchId, setSelectedIncreaseBatchId] = useState<string>("");
-
-  // Decrease specific fields
-  const [decreaseReason, setDecreaseReason] = useState("Stock correction");
 
   // Batch specific fields (for expiry-tracked products)
   const [batchesList, setBatchesList] = useState<any[]>([]);
@@ -84,21 +83,45 @@ export function AdjustStockModal({ onClose, onSuccess, product, businessId, isOw
       return;
     }
 
-    if (mode === "decrease" && quantity > currentStock) {
-      setErrorMsg(`Cannot decrease stock by ${quantity}. Current aggregate available stock is only ${currentStock} ${product.unit}.`);
-      return;
-    }
+    if (mode === "decrease") {
+      if (quantity > currentStock) {
+        setErrorMsg(`Cannot decrease stock by ${quantity}. Current aggregate available stock is only ${currentStock} ${product.unit}.`);
+        return;
+      }
 
-    if (mode === "decrease" && product.track_expiry) {
-      if (!selectedBatchId) {
-        setErrorMsg("Mandatory batch selection is required for batch-tracked product stock decrease.");
-        return;
+      let targetBatch: any = null;
+      if (product.track_expiry) {
+        if (!selectedBatchId) {
+          setErrorMsg("Mandatory batch selection is required for batch-tracked product stock decrease.");
+          return;
+        }
+        targetBatch = batchesList.find((b) => b.id === selectedBatchId);
+        if (!targetBatch) {
+          setErrorMsg("Selected target batch not found.");
+          return;
+        }
+        if (quantity > Number(targetBatch.remaining_quantity)) {
+          setErrorMsg(`Cannot decrease by ${quantity} ${product.unit}. Target batch (${targetBatch.batch_number || "N/A"}) has only ${targetBatch.remaining_quantity} ${product.unit} remaining.`);
+          return;
+        }
       }
-      const targetBatch = batchesList.find((b) => b.id === selectedBatchId);
-      if (targetBatch && quantity > Number(targetBatch.remaining_quantity)) {
-        setErrorMsg(`Cannot decrease by ${quantity} ${product.unit}. Target batch (${targetBatch.batch_number || "N/A"}) has only ${targetBatch.remaining_quantity} ${product.unit} remaining.`);
-        return;
-      }
+
+      // Navigate to Expiry Damage & Disposal workflow without deducting stock here
+      const searchParams = new URLSearchParams({
+        tab: "disposal",
+        action: "dispose",
+        productId: product.id,
+        productName: product.name,
+        quantity: String(quantity),
+        batchId: targetBatch?.id || "",
+        batchNumber: targetBatch?.batch_number || "",
+        expiryDate: targetBatch?.expiry_date || "",
+        source: "adjust-stock",
+      });
+
+      onClose();
+      router.push(`/dashboard/expiry?${searchParams.toString()}`);
+      return;
     }
 
     if (mode === "increase" && product.track_expiry) {
@@ -125,38 +148,40 @@ export function AdjustStockModal({ onClose, onSuccess, product, businessId, isOw
     try {
       if (mode === "increase") {
         if (product.track_expiry) {
-          let targetBatchNum = "";
-          let targetExpDate = "";
-          let targetMfgDate: string | null = null;
+          // Transactional batch stock increase RPC call (atomic execution)
+          const { data: batchRpcData, error: batchRpcErr } = await supabase.rpc("increase_batch_product_stock", {
+            p_business_id: businessId,
+            p_product_id: product.id,
+            p_quantity: Number(quantity),
+            p_supplier: supplier.trim() || null,
+            p_reference: reference.trim() || null,
+            p_notes: notes.trim() || "Stock increase adjustment",
+            p_purchase_price: isOwnerOrAdmin ? Number(purchaseRate) : null,
+            p_movement_date: movementDate,
+            p_batch_id: increaseBatchOption === "existing" ? selectedIncreaseBatchId : null,
+            p_batch_number: increaseBatchOption === "new" ? newBatchNumber.trim() : null,
+            p_expiry_date: increaseBatchOption === "new" ? newExpiryDate : null,
+            p_manufacture_date: increaseBatchOption === "new" && newMfgDate ? newMfgDate : null,
+          });
 
-          if (increaseBatchOption === "existing") {
-            const target = batchesList.find((b) => b.id === selectedIncreaseBatchId);
-            if (!target) throw new Error("Selected target batch not found.");
-            targetBatchNum = target.batch_number || "";
-            targetExpDate = target.expiry_date || "";
-            targetMfgDate = target.manufacture_date || null;
-          } else {
-            targetBatchNum = newBatchNumber.trim();
-            targetExpDate = newExpiryDate;
-            targetMfgDate = newMfgDate || null;
+          if (batchRpcErr) {
+            const errCode = batchRpcErr.code || "";
+            const errMsg = batchRpcErr.message || "";
+            if (
+              errCode === "PGRST202" ||
+              errCode === "42883" ||
+              errMsg.includes("schema cache") ||
+              errMsg.includes("Could not find the function")
+            ) {
+              throw new Error(
+                "Batch-level stock operations require RPC 'increase_batch_product_stock' (Migration 029/030). Please apply Migration 029/030 to enable batch stock increases."
+              );
+            }
+            throw new Error(errMsg);
           }
-
-          const { error } = await supabase.rpc("add_product_stock", {
-            p_business_id: businessId,
-            p_product_id: product.id,
-            p_quantity: Number(quantity),
-            p_supplier: supplier.trim() || null,
-            p_reference: reference.trim() || null,
-            p_notes: notes.trim() || "Stock increase adjustment",
-            p_purchase_price: isOwnerOrAdmin ? Number(purchaseRate) : null,
-            p_movement_date: movementDate,
-            p_batch_number: targetBatchNum || null,
-            p_expiry_date: targetExpDate || null,
-            p_manufacture_date: targetMfgDate || null,
-          });
-          if (error) throw new Error(error.message);
         } else {
-          const { error } = await supabase.rpc("add_product_stock", {
+          // Standard non-batch stock increase
+          const { error: stockErr } = await supabase.rpc("add_product_stock", {
             p_business_id: businessId,
             p_product_id: product.id,
             p_quantity: Number(quantity),
@@ -166,31 +191,7 @@ export function AdjustStockModal({ onClose, onSuccess, product, businessId, isOw
             p_purchase_price: isOwnerOrAdmin ? Number(purchaseRate) : null,
             p_movement_date: movementDate,
           });
-          if (error) throw new Error(error.message);
-        }
-      } else {
-        // Decrease stock
-        if (product.track_expiry) {
-          const { error } = await supabase.rpc("dispose_product_batch", {
-            p_business_id: businessId,
-            p_batch_id: selectedBatchId,
-            p_quantity: Number(quantity),
-            p_reason: `${decreaseReason}: ${notes.trim() || "Stock decrease adjustment"}`,
-          });
-          if (error) throw new Error(error.message);
-        } else {
-          // Non-batch decrease via stock movement adjustment
-          const { error } = await supabase.rpc("add_product_stock", {
-            p_business_id: businessId,
-            p_product_id: product.id,
-            p_quantity: -Number(quantity),
-            p_supplier: null,
-            p_reference: decreaseReason,
-            p_notes: notes.trim() || "Stock decrease adjustment",
-            p_purchase_price: null,
-            p_movement_date: movementDate,
-          });
-          if (error) throw new Error(error.message);
+          if (stockErr) throw new Error(stockErr.message);
         }
       }
 
@@ -219,6 +220,28 @@ export function AdjustStockModal({ onClose, onSuccess, product, businessId, isOw
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const labelStyle: React.CSSProperties = {
+    display: "block",
+    fontSize: "11px",
+    fontWeight: 800,
+    color: "#334155",
+    marginBottom: "6px",
+    textTransform: "uppercase",
+  };
+
+  const inputStyle: React.CSSProperties = {
+    width: "100%",
+    padding: "10px 12px",
+    borderRadius: "10px",
+    border: "1px solid #CBD5E1",
+    background: "#F8FAFC",
+    fontSize: "13px",
+    fontWeight: 600,
+    color: "#0F172A",
+    outline: "none",
+    boxSizing: "border-box",
   };
 
   return (
@@ -538,23 +561,6 @@ export function AdjustStockModal({ onClose, onSuccess, product, businessId, isOw
                 </>
               ) : (
                 <>
-                  <div>
-                    <label style={labelStyle}>Decrease Reason *</label>
-                    <select
-                      value={decreaseReason}
-                      onChange={(e) => setDecreaseReason(e.target.value)}
-                      style={inputStyle}
-                    >
-                      <option value="Damaged">Damaged</option>
-                      <option value="Expired">Expired</option>
-                      <option value="Missing">Missing</option>
-                      <option value="Theft">Theft</option>
-                      <option value="Internal use">Internal use</option>
-                      <option value="Stock correction">Stock correction</option>
-                      <option value="Other">Other</option>
-                    </select>
-                  </div>
-
                   {product.track_expiry && (
                     <div>
                       <label style={labelStyle}>Select Target Batch (Mandatory) *</label>
@@ -652,7 +658,10 @@ export function AdjustStockModal({ onClose, onSuccess, product, businessId, isOw
                 gap: "8px",
               }}
             >
-              {submitting ? "Saving..." : mode === "increase" ? "Save Increase" : "Save Decrease"}
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              {mode === "increase"
+                ? "Save Increase"
+                : "Continue"}
             </button>
           </div>
         </form>
@@ -660,25 +669,3 @@ export function AdjustStockModal({ onClose, onSuccess, product, businessId, isOw
     </div>
   );
 }
-
-const labelStyle: React.CSSProperties = {
-  display: "block",
-  fontSize: "11px",
-  fontWeight: 800,
-  color: "#334155",
-  marginBottom: "6px",
-  textTransform: "uppercase",
-};
-
-const inputStyle: React.CSSProperties = {
-  width: "100%",
-  padding: "10px 14px",
-  background: "#FFFFFF",
-  border: "1px solid #CBD5E1",
-  borderRadius: "10px",
-  fontSize: "13px",
-  fontWeight: 600,
-  color: "#0F172A",
-  boxSizing: "border-box",
-  outline: "none",
-};

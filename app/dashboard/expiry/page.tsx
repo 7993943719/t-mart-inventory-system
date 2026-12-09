@@ -408,6 +408,33 @@ export default function ExpiryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || (products.length === 0 && batches.length === 0)) return;
+    const urlParams = new URLSearchParams(window.location.search);
+    const tabParam = urlParams.get("tab");
+    const actionParam = urlParams.get("action");
+    const sourceParam = urlParams.get("source");
+    const productIdParam = urlParams.get("productId") || urlParams.get("product_id");
+    const batchIdParam = urlParams.get("batchId") || urlParams.get("batch_id");
+    const qtyParam = urlParams.get("quantity") || urlParams.get("qty");
+
+    if (
+      tabParam === "disposal" ||
+      actionParam === "dispose" ||
+      sourceParam === "adjust-stock" ||
+      sourceParam === "adjust_stock"
+    ) {
+      setMainTab("disposal");
+      setDisposalActionType("dispose");
+      if (productIdParam) setDisposalProduct(productIdParam);
+      if (batchIdParam) setDisposalBatchId(batchIdParam);
+      if (qtyParam) setDisposalQty(qtyParam);
+      if (sourceParam === "adjust-stock" || sourceParam === "adjust_stock") {
+        setDisposalNotes("Stock decrease from Adjust Stock");
+      }
+    }
+  }, [products, batches]);
+
   const productById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
 
   const trackedProducts = useMemo(() => {
