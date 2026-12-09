@@ -81,6 +81,12 @@ export async function saveProductAction(input: {
   const initialQty = Number(input.stockQuantity) || 0;
   const isTrackExpiry = Boolean(input.trackExpiry);
 
+  const pPrice = input.purchasePrice !== undefined ? Number(input.purchasePrice) : 0;
+  const sPrice = Number(input.sellingPrice) || 0;
+  if (sPrice <= pPrice) {
+    throw new Error("Selling price must be greater than purchase price.");
+  }
+
   // Expiry tracking validation: require opening batch number and expiry date if initial stock > 0
   if (isTrackExpiry && initialQty > 0) {
     if (!input.openingBatchNumber?.trim() || !input.openingExpiryDate?.trim()) {

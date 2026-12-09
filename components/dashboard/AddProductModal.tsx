@@ -95,6 +95,18 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
   }, [trackExpiry, calculatedBatchStock]);
 
   useEffect(() => {
+    const pPrice = Number(purchasePrice) || 0;
+    const sPrice = Number(sellingPrice) || 0;
+    if (sPrice <= pPrice) {
+      setErrorMsg("Selling price must be greater than purchase price.");
+    } else {
+      if (errorMsg === "Selling price must be greater than purchase price.") {
+        setErrorMsg("");
+      }
+    }
+  }, [purchasePrice, sellingPrice, errorMsg]);
+
+  useEffect(() => {
     async function loadCategories() {
       try {
         const { data: { user } } = await supabase.auth.getUser();
@@ -171,6 +183,13 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
     e.preventDefault();
     if (!name || !barcode) {
       setErrorMsg("Product name and SKU/barcode are required.");
+      return;
+    }
+
+    const pPrice = Number(purchasePrice) || 0;
+    const sPrice = Number(sellingPrice) || 0;
+    if (sPrice <= pPrice) {
+      setErrorMsg("Selling price must be greater than purchase price.");
       return;
     }
 
