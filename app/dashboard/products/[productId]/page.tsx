@@ -21,6 +21,7 @@ import {
   Loader2,
   Search,
   Filter,
+  Sparkles,
 } from "lucide-react";
 
 type TimelineEvent = {
@@ -56,6 +57,7 @@ export default function ProductDetailsPage() {
   const [batchMovements, setBatchMovements] = useState<any[]>([]);
   const [disposals, setDisposals] = useState<any[]>([]);
   const [supplierReturns, setSupplierReturns] = useState<any[]>([]);
+  const [serviceSales, setServiceSales] = useState<any[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
@@ -170,6 +172,22 @@ export default function ProductDetailsPage() {
         setDisposals(disposalsRes.data || []);
         setSupplierReturns(returnsRes.data || []);
 
+        let serviceSalesList: any[] = [];
+        if (prodData.item_type === 'service') {
+          const { data: siData, error: siErr } = await supabase
+            .from("sale_items")
+            .select("id, quantity, selling_price, total_amount, created_at, is_active, sale_id, sales!inner(id, business_id, invoice_number, customer_name, created_at)")
+            .eq("product_id", productId)
+            .eq("sales.business_id", activeBizId)
+            .eq("is_active", true)
+            .order("created_at", { ascending: false });
+
+          if (!siErr && siData) {
+            serviceSalesList = siData;
+          }
+        }
+        setServiceSales(serviceSalesList);
+
       } catch (err: any) {
         console.error("Failed to load product details:", err);
         setErrorMsg(err.message || "Failed to load product details.");
@@ -249,6 +267,45 @@ export default function ProductDetailsPage() {
     });
   }, [timelineEvents, activityFilter, startDate, endDate]);
 
+  const filteredServiceSales = useMemo(() => {
+    // Calendar dates are interpreted in India Standard Time.
+    const startBoundary = startDate
+      ? Date.parse(`${startDate}T00:00:00+05:30`)
+      : null;
+    const endBoundary = endDate
+      ? Date.parse(`${endDate}T23:59:59.999+05:30`)
+      : null;
+
+    return serviceSales.filter((item) => {
+      const ts = item.created_at || item.sales?.created_at;
+      const timestamp = ts ? Date.parse(ts) : Number.NaN;
+
+      if (!Number.isFinite(timestamp)) return false;
+      if (startBoundary !== null && timestamp < startBoundary) return false;
+      if (endBoundary !== null && timestamp > endBoundary) return false;
+
+      return true;
+    });
+  }, [serviceSales, startDate, endDate]);
+
+  const serviceSummary = useMemo(() => {
+    let totalUnits = 0;
+    const uniqueSaleIds = new Set<string>();
+    let totalRevenue = 0;
+
+    for (const item of filteredServiceSales) {
+      totalUnits += Number(item.quantity || 0);
+      if (item.sale_id) uniqueSaleIds.add(item.sale_id);
+      totalRevenue += Number(item.total_amount || 0);
+    }
+
+    return {
+      totalUnits,
+      transactionCount: uniqueSaleIds.size,
+      totalRevenue,
+    };
+  }, [filteredServiceSales]);
+
   if (loading) {
     return (
       <SharedDashboardLayout businessName={business?.name || "TWEB"} userName={userName} role={role} pageTitle="Product Details">
@@ -277,10 +334,12 @@ export default function ProductDetailsPage() {
     );
   }
 
+  const isService = product.item_type === "service";
   const currentStock = Number(product.stock_quantity || 0);
   const minStock = Number(product.minimum_stock || 10);
-  const isOut = currentStock <= 0;
-  const isLow = currentStock > 0 && currentStock <= minStock;
+  const isNeg = !isService && currentStock < 0;
+  const isOut = !isService && currentStock === 0;
+  const isLow = !isService && currentStock > 0 && currentStock <= minStock;
 
   return (
     <SharedDashboardLayout
@@ -309,8 +368,18 @@ export default function ProductDetailsPage() {
             </button>
             <div>
               <div className="flex items-center gap-2">
-                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${isOut ? "bg-rose-100 text-rose-700" : isLow ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"}`}>
-                  {isOut ? "Out of Stock" : isLow ? "Low Stock" : "In Stock"}
+                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                  isService
+                    ? "bg-purple-100 text-purple-700"
+                    : isNeg
+                    ? "bg-rose-100 text-rose-700 font-black animate-pulse"
+                    : isOut
+                    ? "bg-rose-100 text-rose-700"
+                    : isLow
+                    ? "bg-amber-100 text-amber-700"
+                    : "bg-emerald-100 text-emerald-700"
+                }`}>
+                  {isService ? "Active" : isNeg ? "Negative Stock" : isOut ? "Out of Stock" : isLow ? "Low Stock" : "In Stock"}
                 </span>
                 <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">{product.category || "General"}</span>
               </div>
@@ -333,8 +402,17 @@ export default function ProductDetailsPage() {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-1">
             <p className="text-[10px] font-bold text-slate-400 uppercase">Current Stock</p>
-            <p className="text-lg font-black text-slate-900">{currentStock} <span className="text-xs font-bold text-slate-500">{product.unit || "units"}</span></p>
-            <p className="text-[10px] text-slate-400">Low stock alert at {minStock}</p>
+            {isService ? (
+              <>
+                <p className="text-lg font-black text-purple-700">Service Item</p>
+                <p className="text-[10px] text-slate-400">Not Applicable</p>
+              </>
+            ) : (
+              <>
+                <p className={`text-lg font-black ${isNeg ? "text-rose-600 font-black" : "text-slate-900"}`}>{currentStock} <span className="text-xs font-bold text-slate-500">{product.unit || "units"}</span></p>
+                <p className="text-[10px] text-slate-400">Low stock alert at {minStock}</p>
+              </>
+            )}
           </div>
 
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-1">
@@ -351,13 +429,13 @@ export default function ProductDetailsPage() {
 
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-1">
             <p className="text-[10px] font-bold text-slate-400 uppercase">Expiry Tracking</p>
-            <p className="text-sm font-black text-indigo-600">{product.track_expiry ? "Active (Batch Tracked)" : "Standard Item"}</p>
-            <p className="text-[10px] text-slate-400">{batches.length} active batch(es)</p>
+            <p className="text-sm font-black text-indigo-600">{isService ? "Not Applicable" : product.track_expiry ? "Active (Batch Tracked)" : "Standard Item"}</p>
+            <p className="text-[10px] text-slate-400">{isService ? "Service Product" : `${batches.length} active batch(es)`}</p>
           </div>
         </div>
 
-        {/* BATCH DETAILS SECTION (IF EXPIRY TRACKED) */}
-        {product.track_expiry && (
+        {/* BATCH DETAILS SECTION (IF EXPIRY TRACKED AND NOT SERVICE) */}
+        {!isService && product.track_expiry && (
           <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
             <div className="flex justify-between items-center">
               <div className="flex items-center gap-2">
@@ -409,103 +487,193 @@ export default function ProductDetailsPage() {
           </div>
         )}
 
-        {/* TIMELINE SECTION */}
-        <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-5">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-            <div className="flex items-center gap-2">
-              <History className="w-5 h-5 text-indigo-600" />
-              <h3 className="font-extrabold text-slate-900 text-base">Complete Stock & Transaction Timeline</h3>
+        {/* TIMELINE / SERVICE HISTORY SECTION */}
+        {isService ? (
+          <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-6">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-purple-600" />
+                <h3 className="font-extrabold text-slate-900 text-base">Service History & Performance Analytics</h3>
+              </div>
+              <span className="text-xs font-bold text-slate-400">{filteredServiceSales.length} transaction(s) found</span>
             </div>
-            <span className="text-xs font-bold text-slate-400">{filteredTimeline.length} events found</span>
+
+            {/* PERFORMANCE SUMMARY CARDS */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-purple-50 p-4 rounded-2xl border border-purple-100 space-y-1">
+                <p className="text-[10px] font-bold text-purple-600 uppercase">Total Service Units Sold</p>
+                <p className="text-2xl font-black text-purple-900">{serviceSummary.totalUnits}</p>
+              </div>
+              <div className="bg-indigo-50 p-4 rounded-2xl border border-indigo-100 space-y-1">
+                <p className="text-[10px] font-bold text-indigo-600 uppercase">Service Transactions / Bills</p>
+                <p className="text-2xl font-black text-indigo-900">{serviceSummary.transactionCount}</p>
+              </div>
+              <div className="bg-emerald-50 p-4 rounded-2xl border border-emerald-100 space-y-1">
+                <p className="text-[10px] font-bold text-emerald-600 uppercase">Total Service Revenue</p>
+                <p className="text-2xl font-black text-emerald-900">₹{serviceSummary.totalRevenue.toFixed(2)}</p>
+              </div>
+            </div>
+
+            {/* DATE FILTERS BAR */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-4 rounded-2xl border">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Start Date</label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="w-full h-10 bg-white border border-slate-200 rounded-xl px-3 font-semibold text-xs outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">End Date</label>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="w-full h-10 bg-white border border-slate-200 rounded-xl px-3 font-semibold text-xs outline-none"
+                />
+              </div>
+            </div>
+
+            {/* SERVICE SALES TABLE */}
+            {filteredServiceSales.length === 0 ? (
+              <div className="p-12 text-center text-xs text-slate-400 border border-dashed rounded-2xl space-y-2">
+                <Sparkles className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="font-bold text-slate-700">No service sales recorded for the selected date range.</p>
+                <p className="text-[11px] text-slate-400">Completed bills containing this service will appear here automatically.</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-600">
+                  <thead className="bg-slate-50 text-[11px] text-slate-500 uppercase border-b border-slate-200">
+                    <tr>
+                      <th className="p-3">Date & Time</th>
+                      <th className="p-3">Invoice #</th>
+                      <th className="p-3">Customer</th>
+                      <th className="p-3">Quantity</th>
+                      <th className="p-3">Unit Price</th>
+                      <th className="p-3">Total Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredServiceSales.map((item) => {
+                      const dt = item.created_at || item.sales?.created_at;
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50">
+                          <td className="p-3 text-slate-500 font-mono">{dt ? new Date(dt).toLocaleString() : "N/A"}</td>
+                          <td className="p-3 font-mono font-bold text-indigo-600">{item.sales?.invoice_number || "N/A"}</td>
+                          <td className="p-3 font-bold text-slate-800">{item.sales?.customer_name || "Walk-in Customer"}</td>
+                          <td className="p-3 font-black text-slate-900">{item.quantity}</td>
+                          <td className="p-3">₹{Number(item.selling_price || 0).toFixed(2)}</td>
+                          <td className="p-3 font-black text-emerald-600">₹{Number(item.total_amount || 0).toFixed(2)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
-
-          {/* FILTERS BAR */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-2xl border">
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Activity Filter</label>
-              <select
-                value={activityFilter}
-                onChange={(e) => setActivityFilter(e.target.value)}
-                className="w-full h-10 bg-white border border-slate-200 rounded-xl px-3 font-bold text-xs outline-none"
-              >
-                <option value="ALL">All Activity</option>
-                <option value="PURCHASES">Purchases / Receipts</option>
-                <option value="SALES">Sales Transactions</option>
-                <option value="ADJUSTMENTS">Stock Adjustments</option>
-                <option value="DISPOSAL">Damage & Disposal</option>
-                <option value="RETURNS">Supplier Returns</option>
-              </select>
+        ) : (
+          <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-xs space-y-5">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+              <div className="flex items-center gap-2">
+                <History className="w-5 h-5 text-indigo-600" />
+                <h3 className="font-extrabold text-slate-900 text-base">Complete Stock & Transaction Timeline</h3>
+              </div>
+              <span className="text-xs font-bold text-slate-400">{filteredTimeline.length} events found</span>
             </div>
 
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Start Date</label>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full h-10 bg-white border border-slate-200 rounded-xl px-3 font-semibold text-xs outline-none"
-              />
+            {/* FILTERS BAR */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-2xl border">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Activity Filter</label>
+                <select
+                  value={activityFilter}
+                  onChange={(e) => setActivityFilter(e.target.value)}
+                  className="w-full h-10 bg-white border border-slate-200 rounded-xl px-3 font-bold text-xs outline-none"
+                >
+                  <option value="ALL">All Activity</option>
+                  <option value="PURCHASES">Purchases / Receipts</option>
+                  <option value="SALES">Sales Transactions</option>
+                  <option value="ADJUSTMENTS">Stock Adjustments</option>
+                  <option value="DISPOSAL">Damage & Disposal</option>
+                  <option value="RETURNS">Supplier Returns</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Start Date</label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="w-full h-10 bg-white border border-slate-200 rounded-xl px-3 font-semibold text-xs outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">End Date</label>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="w-full h-10 bg-white border border-slate-200 rounded-xl px-3 font-semibold text-xs outline-none"
+                />
+              </div>
             </div>
 
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">End Date</label>
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="w-full h-10 bg-white border border-slate-200 rounded-xl px-3 font-semibold text-xs outline-none"
-              />
-            </div>
-          </div>
-
-          {/* TIMELINE FEED */}
-          {filteredTimeline.length === 0 ? (
-            <div className="p-12 text-center text-xs text-slate-400 border border-dashed rounded-2xl space-y-2">
-              <History className="w-8 h-8 text-slate-300 mx-auto" />
-              <p className="font-bold text-slate-700">No historical stock movements or transactions recorded for this product.</p>
-              <p className="text-[11px] text-slate-400">Stock movements and transaction logs will appear here once purchases, sales, or stock adjustments occur.</p>
-            </div>
-          ) : (
-            <div className="space-y-4 relative before:absolute before:inset-0 before:left-5 before:w-0.5 before:bg-slate-200">
-              {filteredTimeline.map((ev) => {
-                const isPos = ev.quantityChange > 0;
-                return (
-                  <div key={ev.id} className="relative flex items-start gap-4 pl-2">
-                    <div className={`w-7 h-7 rounded-full flex items-center justify-center text-white shrink-0 z-10 shadow-xs ${isPos ? "bg-emerald-600" : "bg-rose-600"}`}>
-                      {isPos ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-                    </div>
-
-                    <div className="flex-1 bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-1.5 shadow-2xs">
-                      <div className="flex justify-between items-center">
-                        <span className="font-black text-slate-900 text-xs">{ev.title}</span>
-                        <span className="text-[11px] font-mono text-slate-400">{new Date(ev.timestamp).toLocaleString()}</span>
+            {/* TIMELINE FEED */}
+            {filteredTimeline.length === 0 ? (
+              <div className="p-12 text-center text-xs text-slate-400 border border-dashed rounded-2xl space-y-2">
+                <History className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="font-bold text-slate-700">No historical stock movements or transactions recorded for this product.</p>
+                <p className="text-[11px] text-slate-400">Stock movements and transaction logs will appear here once purchases, sales, or stock adjustments occur.</p>
+              </div>
+            ) : (
+              <div className="space-y-4 relative before:absolute before:inset-0 before:left-5 before:w-0.5 before:bg-slate-200">
+                {filteredTimeline.map((ev) => {
+                  const isPos = ev.quantityChange > 0;
+                  return (
+                    <div key={ev.id} className="relative flex items-start gap-4 pl-2">
+                      <div className={`w-7 h-7 rounded-full flex items-center justify-center text-white shrink-0 z-10 shadow-xs ${isPos ? "bg-emerald-600" : "bg-rose-600"}`}>
+                        {isPos ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-3 text-xs">
-                        <span className={`font-black ${isPos ? "text-emerald-700" : "text-rose-700"}`}>
-                          {isPos ? `+${ev.quantityChange}` : ev.quantityChange} {product.unit || "units"}
-                        </span>
-                        {ev.purchasePrice !== undefined && (
-                          <span className="text-slate-600 font-bold">Rate: ₹{ev.purchasePrice.toFixed(2)}</span>
-                        )}
-                        {ev.reference && (
-                          <span className="bg-slate-200 px-2 py-0.5 rounded font-mono text-[11px] text-slate-700">{ev.reference}</span>
-                        )}
-                        {ev.staffName && (
-                          <span className="text-slate-500 font-medium">By: {ev.staffName}</span>
+                      <div className="flex-1 bg-slate-50 p-4 rounded-2xl border border-slate-200/80 space-y-1.5 shadow-2xs">
+                        <div className="flex justify-between items-center">
+                          <span className="font-black text-slate-900 text-xs">{ev.title}</span>
+                          <span className="text-[11px] font-mono text-slate-400">{new Date(ev.timestamp).toLocaleString()}</span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3 text-xs">
+                          <span className={`font-black ${isPos ? "text-emerald-700" : "text-rose-700"}`}>
+                            {isPos ? `+${ev.quantityChange}` : ev.quantityChange} {product.unit || "units"}
+                          </span>
+                          {ev.purchasePrice !== undefined && (
+                            <span className="text-slate-600 font-bold">Rate: ₹{ev.purchasePrice.toFixed(2)}</span>
+                          )}
+                          {ev.reference && (
+                            <span className="bg-slate-200 px-2 py-0.5 rounded font-mono text-[11px] text-slate-700">{ev.reference}</span>
+                          )}
+                          {ev.staffName && (
+                            <span className="text-slate-500 font-medium">By: {ev.staffName}</span>
+                          )}
+                        </div>
+
+                        {ev.notes && (
+                          <p className="text-[11px] text-slate-600 font-medium mt-1 italic">{ev.notes}</p>
                         )}
                       </div>
-
-                      {ev.notes && (
-                        <p className="text-[11px] text-slate-600 font-medium mt-1 italic">{ev.notes}</p>
-                      )}
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </SharedDashboardLayout>
   );

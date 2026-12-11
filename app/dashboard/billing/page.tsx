@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 export const dynamic = "force-dynamic";
 
@@ -362,20 +362,18 @@ function BillingContent() {
           setLoading(false);
         }
       } else {
-        const [prodsRes, custRes, nextInv] = await Promise.all([
-          supabase.rpc("get_business_products", { p_business_id: activeBizId }),
+        const [rpcProdsRes, custRes, nextInv] = await Promise.all([
+          supabase.rpc("get_business_products_v2", { p_business_id: activeBizId }),
           supabase.from("customers").select("*").eq("business_id", activeBizId).order("name"),
           getNextInvoiceNumber(supabase),
         ]);
 
         if (requestId !== undefined && requestId !== loadRequestIdRef.current) return;
 
-        if (prodsRes.data) {
-          setProducts(prodsRes.data);
-        } else {
-          const { data: fallbackProds } = await supabase.from("products").select("*").eq("business_id", activeBizId);
-          setProducts(fallbackProds || []);
+        if (rpcProdsRes.error) {
+          throw new Error(rpcProdsRes.error.message || "Failed to load product catalog securely.");
         }
+        setProducts((rpcProdsRes.data || []) as any[]);
 
         if (custRes.data) {
           setCustomersList(custRes.data);
@@ -493,7 +491,9 @@ function BillingContent() {
   });
 
   const handleAddToCart = (product: Product) => {
-    if (Number(product.stock_quantity || 0) <= 0) {
+    const isService = product.item_type === "service";
+    const allowNegative = Boolean(business?.allow_negative_stock);
+    if (!isService && !allowNegative && Number(product.stock_quantity || 0) <= 0) {
       setErrorMsg(`Product "${product.name}" is out of stock!`);
       setTimeout(() => setErrorMsg(""), 3000);
       return;
@@ -502,7 +502,7 @@ function BillingContent() {
     setCart((prev) => {
       const existing = prev.find((item) => item.product.id === product.id);
       if (existing) {
-        if (existing.quantity + 1 > Number(product.stock_quantity || 0)) {
+        if (!isService && !allowNegative && existing.quantity + 1 > Number(product.stock_quantity || 0)) {
           setErrorMsg(`Cannot add more. Stock limit reached for "${product.name}".`);
           setTimeout(() => setErrorMsg(""), 3000);
           return prev;
@@ -516,12 +516,14 @@ function BillingContent() {
   };
 
   const handleUpdateQuantity = (productId: string, delta: number) => {
+    const allowNegative = Boolean(business?.allow_negative_stock);
     setCart((prev) => {
       return prev
         .map((item) => {
           if (item.product.id === productId) {
             const newQty = item.quantity + delta;
-            if (newQty > Number(item.product.stock_quantity || 0)) {
+            const isService = item.product.item_type === "service";
+            if (!isService && !allowNegative && delta > 0 && newQty > Number(item.product.stock_quantity || 0)) {
               setErrorMsg(`Stock limit reached for "${item.product.name}".`);
               setTimeout(() => setErrorMsg(""), 3000);
               return item;
@@ -704,6 +706,32 @@ function BillingContent() {
         total_amount: (item.customPrice !== undefined ? item.customPrice : Number(item.product.selling_price || 0)) * item.quantity,
       }));
 
+      // SessionStorage Idempotency Key & Complete Transaction Hash Retention Strategy
+      const checkoutKeyKey = `tweb_checkout_key_${activeBizId}`;
+      const cartHashKey = `tweb_cart_hash_${activeBizId}`;
+      const currentCartHash = JSON.stringify({
+        biz: activeBizId,
+        cust: selectedCustomerId,
+        name: customerName,
+        method: paymentMethod,
+        sub: subtotal,
+        disc: discount,
+        total: grandTotal,
+        paid: paidNum,
+        items: itemsPayload,
+      });
+
+      let idempotencyKey = typeof window !== "undefined" ? sessionStorage.getItem(checkoutKeyKey) : null;
+      let storedCartHash = typeof window !== "undefined" ? sessionStorage.getItem(cartHashKey) : null;
+
+      if (!idempotencyKey || storedCartHash !== currentCartHash) {
+        idempotencyKey = crypto.randomUUID();
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem(checkoutKeyKey, idempotencyKey);
+          sessionStorage.setItem(cartHashKey, currentCartHash);
+        }
+      }
+
       // Call complete_sale_transaction RPC
       const { data: rpcData, error: rpcErr } = await supabase.rpc("complete_sale_transaction", {
         p_business_id: activeBizId,
@@ -716,6 +744,7 @@ function BillingContent() {
         p_total_amount: grandTotal,
         p_items: itemsPayload,
         p_amount_paid: paidNum,
+        p_idempotency_key: idempotencyKey,
       });
 
       if (rpcErr) {
@@ -742,6 +771,12 @@ function BillingContent() {
       setLastSaleReceipt(receiptData);
       setSaleCompletedModal(true);
       setSuccessMsg("Sale completed successfully!");
+
+      // Clear idempotency key and cart hash from sessionStorage after successful checkout
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem(`tweb_checkout_key_${activeBizId}`);
+        sessionStorage.removeItem(`tweb_cart_hash_${activeBizId}`);
+      }
 
       // Reset cart
       setCart([]);
@@ -1059,14 +1094,17 @@ function BillingContent() {
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 max-h-[60vh] overflow-y-auto pr-1">
                 {filteredProducts.map((p) => {
+                  const isService = p.item_type === "service";
+                  const allowNegative = Boolean(business?.allow_negative_stock);
                   const stock = Number(p.stock_quantity || 0);
-                  const isOut = stock <= 0;
+                  const isNegativeStock = !isService && stock < 0;
+                  const isOut = !isService && !allowNegative && stock <= 0;
                   return (
                     <div
                       key={p.id}
-                      onClick={() => !isOut && handleAddToCart(p)}
+                      onClick={() => (isService || !isOut || allowNegative) && handleAddToCart(p)}
                       className={`p-3.5 rounded-2xl border transition flex flex-col justify-between gap-2 cursor-pointer ${
-                        isOut
+                        !isService && !allowNegative && isOut
                           ? "bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed"
                           : "bg-white hover:border-blue-500 hover:shadow-md border-slate-200/80"
                       }`}
@@ -1074,8 +1112,8 @@ function BillingContent() {
                       <div>
                         <div className="flex justify-between items-start gap-1">
                           <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider truncate">{p.category || "General"}</span>
-                          <span className={`px-1.5 py-0.5 text-[9px] font-black rounded-md ${isOut ? "bg-rose-100 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}>
-                            {isOut ? "Out" : `${stock} ${p.unit || "pcs"}`}
+                          <span className={`px-1.5 py-0.5 text-[9px] font-black rounded-md ${isService ? "bg-purple-100 text-purple-700" : isNegativeStock || isOut ? "bg-rose-100 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}>
+                            {isService ? "Service" : !isService && !allowNegative && isOut ? "Out" : `${stock} ${p.unit || "pcs"}`}
                           </span>
                         </div>
                         <h4 className="font-extrabold text-slate-900 text-xs mt-1 line-clamp-2">{p.name}</h4>

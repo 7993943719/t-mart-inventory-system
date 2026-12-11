@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { validateSupabaseEnvironment } from "./validate-env";
 
 export async function createClient() {
   const cookieStore = await cookies();
@@ -10,6 +11,8 @@ export async function createClient() {
   if (!supabaseUrl || !supabaseKey) {
     throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY environment variable.");
   }
+
+  validateSupabaseEnvironment(supabaseUrl);
 
   return createServerClient(
     supabaseUrl,

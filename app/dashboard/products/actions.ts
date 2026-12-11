@@ -36,7 +36,7 @@ export async function saveProductAction(input: {
   barcode: string;
   category: string;
   categoryId?: string | null;
-  purchasePrice?: number;
+  purchasePrice?: number | null;
   sellingPrice: number;
   mrp?: number;
   stockQuantity?: number;
@@ -48,6 +48,7 @@ export async function saveProductAction(input: {
   hsnCode?: string | null;
   gstPercentage?: number | null;
   gstTaxCategory?: string | null;
+  itemType?: 'physical' | 'service';
 }) {
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -78,14 +79,38 @@ export async function saveProductAction(input: {
   const role = (member?.role || "").toLowerCase();
   const isOwnerOrAdmin = isOwner || (isMemberActive && (role === "owner" || role === "admin"));
 
-  const initialQty = Number(input.stockQuantity) || 0;
-  const isTrackExpiry = Boolean(input.trackExpiry);
+  const itemType = input.itemType || 'physical';
+  const sellingPrice = Number(input.sellingPrice) || 0;
+  const purchasePrice = input.purchasePrice !== undefined && input.purchasePrice !== null && String(input.purchasePrice).trim() !== "" ? Number(input.purchasePrice) : null;
 
-  const pPrice = input.purchasePrice !== undefined ? Number(input.purchasePrice) : 0;
-  const sPrice = Number(input.sellingPrice) || 0;
-  if (sPrice <= pPrice) {
-    throw new Error("Selling price must be greater than purchase price.");
+  if (sellingPrice <= 0) {
+    throw new Error("Selling price must be greater than zero.");
   }
+
+  if (itemType === 'physical') {
+    if (purchasePrice === null || purchasePrice < 0) {
+      throw new Error("Physical products require a valid non-negative purchase price.");
+    }
+    if (sellingPrice <= purchasePrice) {
+      throw new Error("Selling price must be greater than purchase price.");
+    }
+  }
+
+  // Prevent converting existing physical product to service or vice versa
+  if (input.id) {
+    const { data: existingProd } = await supabase
+      .from("products")
+      .select("item_type")
+      .eq("id", input.id)
+      .single();
+
+    if (existingProd && existingProd.item_type && existingProd.item_type !== itemType) {
+      throw new Error("Cannot change product item type between physical and service after creation.");
+    }
+  }
+
+  const initialQty = itemType === 'service' ? 0 : (Number(input.stockQuantity) || 0);
+  const isTrackExpiry = itemType === 'physical' && Boolean(input.trackExpiry);
 
   // Expiry tracking validation: require opening batch number and expiry date if initial stock > 0
   if (isTrackExpiry && initialQty > 0) {
@@ -94,20 +119,20 @@ export async function saveProductAction(input: {
     }
   }
 
-  // Pure metadata payload including HSN and GST details
+  // Pure metadata payload including HSN/SAC and GST details (purchase_price excluded to enforce secure RPC-only updates)
   const productPayload: any = {
     name: input.name.trim(),
     barcode: input.barcode.trim(),
     category: input.category.trim(),
     category_id: input.categoryId || null,
-    selling_price: Number(input.sellingPrice) || 0,
-    mrp: Number(input.mrp || input.sellingPrice) || 0,
-    minimum_stock: Number(input.minimumStock) || 10,
+    selling_price: sellingPrice,
+    mrp: Number(input.mrp || sellingPrice) || sellingPrice,
+    minimum_stock: itemType === 'service' ? 0 : (Number(input.minimumStock) || 10),
     unit: input.unit.trim(),
     hsn_code: input.hsnCode?.trim() || null,
     gst_percentage: input.gstPercentage !== undefined && input.gstPercentage !== null && String(input.gstPercentage).trim() !== "" ? Number(input.gstPercentage) : null,
     gst_tax_category: input.gstTaxCategory?.trim() || "Taxable",
-    updated_at: new Date().toISOString(),
+    item_type: itemType,
   };
 
   let savedProductId = input.id;
@@ -123,7 +148,7 @@ export async function saveProductAction(input: {
     if (error) throw new Error(error.message);
 
     // If input.trackExpiry is explicitly provided on update, use set_product_expiry_tracking RPC
-    if (input.trackExpiry !== undefined) {
+    if (itemType === 'physical' && input.trackExpiry !== undefined) {
       const { error: trackErr } = await supabase.rpc("set_product_expiry_tracking", {
         p_business_id: input.businessId,
         p_product_id: input.id,
@@ -151,8 +176,8 @@ export async function saveProductAction(input: {
     if (!newProd?.id) throw new Error("Failed to insert product record.");
     savedProductId = newProd.id;
 
-    // Handle initial opening stock creation for new products when initialQty > 0
-    if (initialQty > 0 && savedProductId) {
+    // Handle initial opening stock creation for new physical products when initialQty > 0
+    if (itemType === 'physical' && initialQty > 0 && savedProductId) {
       const { data: existingInitial } = await supabase
         .from("stock_movements")
         .select("id")
@@ -192,7 +217,7 @@ export async function saveProductAction(input: {
           throw new Error(`Product saved (ID: ${savedProductId}) and initial stock logged, but opening batch assignment failed: ${batchErr.message}.`);
         }
       }
-    } else if (isTrackExpiry && savedProductId) {
+    } else if (itemType === 'physical' && isTrackExpiry && savedProductId) {
       const { error: trackErr } = await supabase.rpc("set_product_expiry_tracking", {
         p_business_id: input.businessId,
         p_product_id: savedProductId,
@@ -207,8 +232,8 @@ export async function saveProductAction(input: {
     }
   }
 
-  // Update purchase_price for verified Owner or Admin via secure RPC if provided
-  if (isOwnerOrAdmin && input.purchasePrice !== undefined && savedProductId) {
+  // Update purchase_price for verified Owner or Admin via secure RPC if provided and item is physical
+  if (itemType === 'physical' && isOwnerOrAdmin && input.purchasePrice !== undefined && savedProductId) {
     const { error: priceErr } = await supabase.rpc("set_product_purchase_price", {
       p_business_id: input.businessId,
       p_product_id: savedProductId,
@@ -358,13 +383,14 @@ export async function deleteCategoryAction(input: {
 
   await enforceModulePermission(supabase, user.id, input.businessId, "inventory");
 
-  const { data: productsRef } = await supabase
+  const { error } = await supabase
     .from("categories")
     .delete()
     .eq("id", input.categoryId)
     .eq("business_id", input.businessId);
 
-  // ... (keeping deleteCategoryAction implementation robust)
+  if (error) throw new Error(error.message);
+
   revalidatePath("/dashboard/products");
   return { success: true, message: "Category deleted successfully." };
 }

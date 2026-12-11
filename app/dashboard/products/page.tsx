@@ -143,22 +143,14 @@ export default function ProductsPage() {
 
       if (prof?.full_name) setUserName(prof.full_name);
 
-      const { data, error } = await supabase.rpc("get_business_products", {
+      const { data: rpcData, error: rpcErr } = await supabase.rpc("get_business_products_v2", {
         p_business_id: bizId,
       });
 
-      if (error) {
-        const detailed = `RPC Error [${error.code || "PGRST"}]: ${error.message || "Unknown error"}${error.details ? ` (${error.details})` : ""}${error.hint ? ` [Hint: ${error.hint}]` : ""}`;
-        console.error("Error fetching products via RPC:", {
-          message: error.message,
-          code: error.code,
-          details: error.details,
-          hint: error.hint,
-        });
-        setErrorMsg(detailed);
-      } else {
-        setProducts((data || []) as unknown as Product[]);
+      if (rpcErr) {
+        throw new Error(rpcErr.message || "Failed to load products securely via RPC.");
       }
+      setProducts((rpcData || []) as unknown as Product[]);
 
       await loadCategories();
     } catch (err: any) {
@@ -174,24 +166,29 @@ export default function ProductsPage() {
     loadProducts();
   }, [supabase]);
 
+  const physicalProducts = products.filter((p) => p.item_type !== "service");
   const totalProducts = products.length;
-  const inStockCount = products.filter((p) => Number(p.stock_quantity || 0) > Number(p.minimum_stock || 10)).length;
-  const lowStockCount = products.filter((p) => Number(p.stock_quantity || 0) > 0 && Number(p.stock_quantity || 0) <= Number(p.minimum_stock || 10)).length;
+  const inStockCount = physicalProducts.filter((p) => Number(p.stock_quantity || 0) > Number(p.minimum_stock || 10)).length;
+  const lowStockCount = physicalProducts.filter((p) => Number(p.stock_quantity || 0) > 0 && Number(p.stock_quantity || 0) <= Number(p.minimum_stock || 10)).length;
 
   const categories = Array.from(new Set([...categoriesList.map(c => c.name), ...products.map((p) => p.category).filter(Boolean)]));
 
   const filteredProducts = products.filter((p) => {
     const matchesSearch = p.name.toLowerCase().includes(search.toLowerCase()) || (p.barcode || "").includes(search.toLowerCase());
     const matchesCat = categoryFilter === "all" || p.category === categoryFilter;
+    const isService = p.item_type === "service";
     const qty = Number(p.stock_quantity || 0);
     const min = Number(p.minimum_stock || 10);
-    const isOut = qty === 0;
-    const isLow = qty > 0 && qty <= min;
+    const isNeg = !isService && qty < 0;
+    const isOut = !isService && qty === 0;
+    const isLow = !isService && qty > 0 && qty <= min;
+    const isIn = !isService && qty > min;
 
     let matchesStatus = true;
-    if (stockFilter === "in_stock") matchesStatus = !isOut && !isLow;
+    if (stockFilter === "in_stock") matchesStatus = isIn;
     if (stockFilter === "low_stock") matchesStatus = isLow;
     if (stockFilter === "out_of_stock") matchesStatus = isOut;
+    if (stockFilter === "negative_stock") matchesStatus = isNeg;
 
     return matchesSearch && matchesCat && matchesStatus;
   });
@@ -458,6 +455,7 @@ export default function ProductsPage() {
                   <option value="in_stock">In Stock</option>
                   <option value="low_stock">Low Stock</option>
                   <option value="out_of_stock">Out of Stock</option>
+                  <option value="negative_stock">Negative Stock</option>
                 </select>
               </div>
             </div>
@@ -503,6 +501,7 @@ export default function ProductsPage() {
                   </tr>
                 ) : (
                   filteredProducts.map((p) => {
+                    const isService = p.item_type === "service";
                     const qty = Number(p.stock_quantity || 0);
                     const min = Number(p.minimum_stock || 10);
 
@@ -513,22 +512,28 @@ export default function ProductsPage() {
                         className="hover:bg-slate-50 cursor-pointer"
                       >
                         <td className="p-4 font-bold text-slate-900 underline decoration-indigo-300 hover:text-indigo-600 transition">{p.name}</td>
-                        <td className="p-4 font-mono text-[11px] text-slate-500">{p.barcode}</td>
+                        <td className="p-4 font-mono text-[11px] text-slate-500">{p.barcode || "—"}</td>
                         <td className="p-4">{p.category}</td>
-                        {isOwnerOrAdmin && <td className="p-4 text-slate-600">₹{p.purchase_price}</td>}
+                        {isOwnerOrAdmin && <td className="p-4 text-slate-600">{p.purchase_price !== null && p.purchase_price !== undefined ? `₹${p.purchase_price}` : "—"}</td>}
                         <td className="p-4 font-bold text-emerald-600">₹{p.selling_price}</td>
-                        <td className="p-4 font-black">{qty} {p.unit}</td>
+                        <td className={`p-4 font-black ${qty < 0 ? "text-rose-600" : ""}`}>{isService ? (p.unit || "Per Service") : `${qty} ${p.unit}`}</td>
                         <td className="p-4">
                           <span
                             style={{
-                              ...getStatusStyle(qty, min),
+                              ...(isService
+                                ? { background: "#FAF5FF", color: "#7C3AED", border: "1px solid #F3E8FF" }
+                                : getStatusStyle(qty, min)),
                               padding: "5px 10px",
                               borderRadius: "20px",
                               fontSize: "12px",
                               fontWeight: 700,
                             }}
                           >
-                            {qty <= 0
+                            {isService
+                              ? "Active"
+                              : qty < 0
+                              ? "Negative Stock"
+                              : qty === 0
                               ? "Out of Stock"
                               : qty <= min
                               ? "Low Stock"
@@ -536,13 +541,15 @@ export default function ProductsPage() {
                           </span>
                         </td>
                         <td className="p-4 text-right space-x-1.5" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => openAdjustStock(p)}
-                            style={buttonStyles.addStock}
-                          >
-                            ⚙ Adjust Stock
-                          </button>
+                          {!isService && (
+                            <button
+                              type="button"
+                              onClick={() => openAdjustStock(p)}
+                              style={buttonStyles.addStock}
+                            >
+                              ⚙ Adjust Stock
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleEdit(p)}
@@ -746,7 +753,9 @@ const buttonStyles = {
 };
 
 function getStatusStyle(qty: number, min: number) {
-  if (qty <= 0) {
+  if (qty < 0) {
+    return { background: "#FFF1F2", color: "#E11D48", border: "1px solid #FECDD3" };
+  } else if (qty === 0) {
     return { background: "#FEF2F2", color: "#DC2626" };
   } else if (qty <= min) {
     return { background: "#FEF3C7", color: "#D97706" };
