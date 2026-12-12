@@ -1099,6 +1099,7 @@ function BillingContent() {
                   const stock = Number(p.stock_quantity || 0);
                   const isNegativeStock = !isService && stock < 0;
                   const isOut = !isService && !allowNegative && stock <= 0;
+                  const cartQuantity = cart.find((item) => item.product.id === p.id)?.quantity ?? 0;
                   return (
                     <div
                       key={p.id}
@@ -1137,11 +1138,49 @@ function BillingContent() {
                         </button>
                       </div>
 
-                      <div className="flex justify-between items-end pt-2 border-t border-slate-100">
+                      <div className="flex justify-between items-center gap-2 pt-2 border-t border-slate-100">
                         <span className="font-black text-blue-600 text-xs">{formatCurrency(Number(p.selling_price || 0))}</span>
-                        <div className={`w-7 h-7 rounded-xl flex items-center justify-center font-bold text-xs ${isOut ? "bg-slate-200 text-slate-400" : "bg-blue-600 text-white shadow-sm"}`}>
-                          +
-                        </div>
+                        {cartQuantity > 0 ? (
+                          <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              aria-label={`Remove one ${p.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleUpdateQuantity(p.id, -1);
+                              }}
+                              className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 flex items-center justify-center"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="min-w-6 text-center text-xs font-black text-slate-900 tabular-nums">{cartQuantity}</span>
+                            <button
+                              type="button"
+                              aria-label={`Add one ${p.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleAddToCart(p);
+                              }}
+                              disabled={isOut && !allowNegative}
+                              className="w-7 h-7 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 flex items-center justify-center"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label={`Add ${p.name} to cart`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAddToCart(p);
+                            }}
+                            disabled={isOut && !allowNegative}
+                            className={`w-7 h-7 rounded-xl flex items-center justify-center font-bold text-xs ${isOut && !allowNegative ? "bg-slate-200 text-slate-400 cursor-not-allowed" : "bg-blue-600 text-white shadow-sm hover:bg-blue-700"}`}
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
