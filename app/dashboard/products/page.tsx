@@ -18,6 +18,7 @@ export default function ProductsPage() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [stockFilter, setStockFilter] = useState("all");
+  const [itemTypeFilter, setItemTypeFilter] = useState<"all" | "physical" | "service">("all");
 
   // Single Add Product State as requested
   const [showAddProduct, setShowAddProduct] = useState(false);
@@ -177,6 +178,9 @@ export default function ProductsPage() {
     const matchesSearch = p.name.toLowerCase().includes(search.toLowerCase()) || (p.barcode || "").includes(search.toLowerCase());
     const matchesCat = categoryFilter === "all" || p.category === categoryFilter;
     const isService = p.item_type === "service";
+    const matchesItemType =
+      itemTypeFilter === "all" ||
+      (itemTypeFilter === "service" ? isService : !isService);
     const qty = Number(p.stock_quantity || 0);
     const min = Number(p.minimum_stock || 10);
     const isNeg = !isService && qty < 0;
@@ -190,7 +194,7 @@ export default function ProductsPage() {
     if (stockFilter === "out_of_stock") matchesStatus = isOut;
     if (stockFilter === "negative_stock") matchesStatus = isNeg;
 
-    return matchesSearch && matchesCat && matchesStatus;
+    return matchesSearch && matchesCat && matchesItemType && matchesStatus;
   });
 
   const openAddProduct = () => {
@@ -434,7 +438,21 @@ export default function ProductsPage() {
                 className="w-full sm:w-64 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold outline-none focus:border-indigo-600"
               />
 
-              <div className="grid grid-cols-2 gap-2 w-full sm:w-auto">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 w-full sm:w-auto">
+                <select
+                  value={itemTypeFilter}
+                  onChange={(e) => {
+                    const next = e.target.value as "all" | "physical" | "service";
+                    setItemTypeFilter(next);
+                    if (next === "service") setStockFilter("all");
+                  }}
+                  className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-indigo-600"
+                >
+                  <option value="all">All Item Types</option>
+                  <option value="physical">Products Only</option>
+                  <option value="service">Services Only</option>
+                </select>
+
                 <select
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
@@ -449,7 +467,8 @@ export default function ProductsPage() {
                 <select
                   value={stockFilter}
                   onChange={(e) => setStockFilter(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-indigo-600"
+                  disabled={itemTypeFilter === "service"}
+                  className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-indigo-600 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <option value="all">All Stock Status</option>
                   <option value="in_stock">In Stock</option>
