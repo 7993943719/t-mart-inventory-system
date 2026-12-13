@@ -23,9 +23,22 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
 
   const [purchasePrice, setPurchasePrice] = useState<number | string>(initialProduct?.purchase_price ?? 100);
   const [sellingPrice, setSellingPrice] = useState<number>(initialProduct?.selling_price ?? 120);
+  const [discountType, setDiscountType] = useState<"none" | "percentage" | "fixed">(initialProduct?.discount_type || "none");
+  const [discountValue, setDiscountValue] = useState<number | string>(initialProduct?.discount_value ?? 0);
   const [openingStock, setOpeningStock] = useState<number>(initialProduct?.stock_quantity ?? 50);
   const [minimumStock, setMinimumStock] = useState<number>(initialProduct?.minimum_stock ?? 10);
   const [unit, setUnit] = useState(initialProduct?.unit || "Piece");
+
+  const finalSellingPrice = useMemo(() => {
+    const base = Number(sellingPrice) || 0;
+    const val = Number(discountValue) || 0;
+    if (discountType === 'percentage') {
+      return Math.max(0, base - (base * (val / 100)));
+    } else if (discountType === 'fixed') {
+      return Math.max(0, base - val);
+    }
+    return base;
+  }, [sellingPrice, discountType, discountValue]);
 
   // GST & HSN/SAC Details State
   const [hsnCode, setHsnCode] = useState(initialProduct?.hsn_code || "");
@@ -59,7 +72,11 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
       setCategory(initialProduct.category || "Grocery");
       setCategoryId(initialProduct.category_id || null);
       setPurchasePrice(initialProduct.purchase_price ?? 100);
-      setSellingPrice(initialProduct.selling_price ?? 120);
+      setSellingPrice(initialProduct.mrp ?? initialProduct.selling_price ?? 120);
+      const rawType = String(initialProduct.discount_type || "none").toLowerCase().trim();
+      const normalizedType = ["percentage", "fixed", "none"].includes(rawType) ? rawType : "none";
+      setDiscountType(normalizedType as any);
+      setDiscountValue(Number(initialProduct.discount_value ?? 0));
       setOpeningStock(initialProduct.stock_quantity ?? 50);
       setMinimumStock(initialProduct.minimum_stock ?? 10);
       setUnit(initialProduct.unit || "Piece");
@@ -76,6 +93,8 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
       setCategoryId(null);
       setPurchasePrice(100);
       setSellingPrice(120);
+      setDiscountType("none");
+      setDiscountValue(0);
       setOpeningStock(50);
       setMinimumStock(10);
       setUnit("Piece");
@@ -264,6 +283,21 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
       const finalStockQty = itemType === 'service' ? 0 : (trackExpiry ? calculatedBatchStock : (Number(openingStock) || 0));
       const openingBatch = itemType === 'physical' && trackExpiry && batchesList.length > 0 ? batchesList[0] : null;
 
+      const dVal = discountValue !== "" && discountValue !== null ? Number(discountValue) : 0;
+      if (discountType === 'percentage') {
+        if (isNaN(dVal) || dVal < 0 || dVal > 100) {
+          setErrorMsg("Percentage discount must be between 0 and 100.");
+          setSubmitting(false);
+          return;
+        }
+      } else if (discountType === 'fixed') {
+        if (isNaN(dVal) || dVal < 0 || dVal > Number(sellingPrice)) {
+          setErrorMsg("Fixed discount cannot be negative or exceed the selling price.");
+          setSubmitting(false);
+          return;
+        }
+      }
+
       const res = await saveProductAction({
         id: initialProduct?.id,
         businessId: activeBusinessId,
@@ -274,6 +308,8 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
         purchasePrice: pPrice,
         sellingPrice: Number(sellingPrice) || 0,
         mrp: Number(sellingPrice) || 0,
+        discountType,
+        discountValue: dVal,
         stockQuantity: finalStockQty,
         minimumStock: itemType === 'service' ? 0 : (Number(minimumStock) || 10),
         unit: unit.trim(),
@@ -599,7 +635,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
                 </div>
 
                 <div>
-                  <label style={labelStyle}>Selling Price ₹ *</label>
+                  <label style={labelStyle}>Selling Price / MRP ₹ *</label>
                   <input
                     type="number"
                     min="0"
@@ -612,6 +648,47 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
                   />
                 </div>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
+                <div>
+                  <label style={labelStyle}>Discount Type</label>
+                  <select
+                    value={discountType}
+                    onChange={(e) => setDiscountType(e.target.value as any)}
+                    style={inputStyle}
+                  >
+                    <option value="none">No Discount</option>
+                    <option value="percentage">Percentage (%)</option>
+                    <option value="fixed">Fixed Amount (₹)</option>
+                  </select>
+                </div>
+
+                {discountType !== "none" && (
+                  <div>
+                    <label style={labelStyle}>
+                      {discountType === "percentage" ? "Discount Percentage (%) *" : "Discount Amount (₹) *"}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max={discountType === "percentage" ? "100" : String(sellingPrice)}
+                      step="0.01"
+                      required
+                      value={discountValue}
+                      onChange={(e) => setDiscountValue(e.target.value === "" ? "" : Number(e.target.value))}
+                      placeholder={discountType === "percentage" ? "e.g. 10" : "e.g. 50"}
+                      style={inputStyle}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {discountType !== "none" && (
+                <div className="mt-3 p-3 bg-white rounded-xl border border-emerald-200 flex justify-between items-center text-xs font-bold text-emerald-800">
+                  <span>Final Selling Price (Calculated):</span>
+                  <span className="text-sm font-black text-emerald-600">₹{finalSellingPrice.toFixed(2)}</span>
+                </div>
+              )}
             </div>
 
             {/* GST & HSN/SAC DETAILS */}

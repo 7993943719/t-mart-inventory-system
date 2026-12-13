@@ -534,7 +534,24 @@ export default function ProductsPage() {
                         <td className="p-4 font-mono text-[11px] text-slate-500">{p.barcode || "—"}</td>
                         <td className="p-4">{p.category}</td>
                         {isOwnerOrAdmin && <td className="p-4 text-slate-600">{p.purchase_price !== null && p.purchase_price !== undefined ? `₹${p.purchase_price}` : "—"}</td>}
-                        <td className="p-4 font-bold text-emerald-600">₹{p.selling_price}</td>
+                        <td className="p-4">
+                          <div className="font-bold text-emerald-600">₹{p.selling_price}</div>
+                          {(() => {
+                            const dType = String(p.discount_type || "none").toLowerCase().trim();
+                            const dVal = Number(p.discount_value || 0);
+                            if (dType !== 'none' && dVal > 0) {
+                              return (
+                                <div className="text-[10px] space-x-1 mt-0.5">
+                                  <span className="text-slate-400 line-through">₹{p.mrp || p.selling_price}</span>
+                                  <span className="px-1.5 py-0.5 bg-rose-100 text-rose-700 font-extrabold rounded">
+                                    {dType === 'percentage' ? `${dVal}% OFF` : `₹${dVal} OFF`}
+                                  </span>
+                                </div>
+                              );
+                            }
+                            return <div className="text-[10px] text-slate-400 font-medium">No Discount</div>;
+                          })()}
+                        </td>
                         <td className={`p-4 font-black ${qty < 0 ? "text-rose-600" : ""}`}>{isService ? (p.unit || "Per Service") : `${qty} ${p.unit}`}</td>
                         <td className="p-4">
                           <span
@@ -596,6 +613,7 @@ export default function ProductsPage() {
       {/* ADD/EDIT PRODUCT MODAL */}
       {showAddProduct && (
         <AddProductModal
+          key={editingProduct?.id || 'new'}
           onClose={() => {
             setShowAddProduct(false);
             setEditingProduct(null);

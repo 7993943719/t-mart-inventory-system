@@ -41,6 +41,8 @@ export interface Product {
   gst_percentage?: number | null;
   gst_tax_category?: string | null;
   item_type?: 'physical' | 'service';
+  discount_type?: 'none' | 'percentage' | 'fixed';
+  discount_value?: number;
   created_at?: string;
   updated_at?: string;
 }

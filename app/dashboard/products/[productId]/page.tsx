@@ -418,7 +418,13 @@ export default function ProductDetailsPage() {
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-1">
             <p className="text-[10px] font-bold text-slate-400 uppercase">Selling Price</p>
             <p className="text-lg font-black text-emerald-600">₹{Number(product.selling_price || 0).toFixed(2)}</p>
-            <p className="text-[10px] text-slate-400">MRP: ₹{Number(product.mrp || product.selling_price || 0).toFixed(2)}</p>
+            {product.discount_type && product.discount_type !== 'none' ? (
+              <p className="text-[10px] text-slate-400">
+                MRP: <span className="line-through">₹{Number(product.mrp || product.selling_price || 0).toFixed(2)}</span> ({product.discount_type === 'percentage' ? `${product.discount_value}% OFF` : `₹${product.discount_value} OFF`})
+              </p>
+            ) : (
+              <p className="text-[10px] text-slate-400">MRP: ₹{Number(product.mrp || product.selling_price || 0).toFixed(2)}</p>
+            )}
           </div>
 
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-1">

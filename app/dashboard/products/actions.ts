@@ -49,6 +49,8 @@ export async function saveProductAction(input: {
   gstPercentage?: number | null;
   gstTaxCategory?: string | null;
   itemType?: 'physical' | 'service';
+  discountType?: 'none' | 'percentage' | 'fixed';
+  discountValue?: number | null;
 }) {
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -119,14 +121,31 @@ export async function saveProductAction(input: {
     }
   }
 
-  // Pure metadata payload including HSN/SAC and GST details (purchase_price excluded to enforce secure RPC-only updates)
+  const baseMrp = Number(input.mrp || input.sellingPrice) || 0;
+  const dType = input.discountType || 'none';
+  const dVal = input.discountValue !== undefined && input.discountValue !== null ? Number(input.discountValue) : 0;
+
+  let finalSellingPrice = baseMrp;
+  if (dType === 'percentage') {
+    if (dVal < 0 || dVal > 100) throw new Error("Percentage discount must be between 0 and 100.");
+    finalSellingPrice = Math.max(0, baseMrp - (baseMrp * (dVal / 100)));
+  } else if (dType === 'fixed') {
+    if (dVal < 0 || dVal > baseMrp) throw new Error("Fixed discount cannot be negative or exceed MRP.");
+    finalSellingPrice = Math.max(0, baseMrp - dVal);
+  } else {
+    if (dVal > 0) throw new Error("Discount value must be 0 when discount type is none.");
+  }
+
+  // Pure metadata payload including HSN/SAC, GST details, and discount fields (purchase_price excluded to enforce secure RPC-only updates)
   const productPayload: any = {
     name: input.name.trim(),
     barcode: input.barcode.trim(),
     category: input.category.trim(),
     category_id: input.categoryId || null,
-    selling_price: sellingPrice,
-    mrp: Number(input.mrp || sellingPrice) || sellingPrice,
+    selling_price: finalSellingPrice,
+    mrp: baseMrp,
+    discount_type: dType,
+    discount_value: dVal,
     minimum_stock: itemType === 'service' ? 0 : (Number(input.minimumStock) || 10),
     unit: input.unit.trim(),
     hsn_code: input.hsnCode?.trim() || null,
