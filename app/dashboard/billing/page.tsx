@@ -470,6 +470,18 @@ function BillingContent() {
     return acc + price * item.quantity;
   }, 0);
 
+  const mrpSubtotal = cart.reduce((acc, item) => {
+    const mrp = Number(item.product.mrp || item.product.selling_price || 0);
+    return acc + mrp * item.quantity;
+  }, 0);
+
+  const totalProductDiscounts = cart.reduce((acc, item) => {
+    const mrp = Number(item.product.mrp || item.product.selling_price || 0);
+    const sellingPrice = item.customPrice !== undefined ? item.customPrice : Number(item.product.selling_price || 0);
+    const unitDisc = Math.max(0, mrp - sellingPrice);
+    return acc + (unitDisc * item.quantity);
+  }, 0);
+
   const taxAmount = gstEnabled ? (subtotal * taxRate) / 100 : 0;
   const grandTotal = Math.max(0, subtotal + taxAmount - discount);
   const balanceDue = Math.max(0, grandTotal - (amountPaid ? Number(amountPaid) : grandTotal));
@@ -1223,80 +1235,108 @@ function BillingContent() {
                 </button>
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 max-h-[50vh] overflow-y-auto pr-1">
-                {cart.map((item) => {
-                  const price = item.customPrice !== undefined ? item.customPrice : Number(item.product.selling_price || 0);
-                  const lineTotal = price * item.quantity;
-                  return (
-                    <div
-                      key={item.product.id}
-                      className="py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
-                    >
-                      {/* Product details get their own full-width line on mobile. */}
-                      <div className="w-full min-w-0 sm:flex-1">
-                        <h4 className="font-extrabold text-slate-900 text-sm leading-snug whitespace-normal break-words">
-                          {item.product.name}
-                        </h4>
-                        <p className="mt-1 text-[11px] text-slate-500 font-medium">
-                          {formatCurrency(price)} / {item.product.unit || "pc"}
-                        </p>
-                      </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-400 uppercase tracking-wider font-black text-[10px]">
+                      <th className="p-3">Product Name</th>
+                      <th className="p-3">MRP</th>
+                      <th className="p-3">Sale Price</th>
+                      <th className="p-3">Discount</th>
+                      <th className="p-3">Quantity</th>
+                      <th className="p-3 text-right">Amount</th>
+                      <th className="p-3 text-center">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {cart.map((item) => {
+                      const mrp = Number(item.product.mrp || item.product.selling_price || 0);
+                      const salePrice = item.customPrice !== undefined ? item.customPrice : Number(item.product.selling_price || 0);
+                      const unitDisc = Math.max(0, mrp - salePrice);
+                      const lineTotal = salePrice * item.quantity;
+                      const dType = String(item.product.discount_type || "none").toLowerCase().trim();
+                      const dVal = Number(item.product.discount_value || 0);
 
-                      {/* Controls wrap within the available mobile width; desktop stays horizontal. */}
-                      <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 sm:w-auto sm:flex-nowrap sm:justify-end sm:shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setErrorMsg("");
-                            setEditingProduct({
-                              ...item.product,
-                              name: item.product.name || "",
-                              barcode: (item.product as any).barcode || "",
-                              category: item.product.category || "General",
-                              purchase_price: String(item.product.purchase_price ?? ""),
-                              selling_price: String(item.product.selling_price ?? ""),
-                              hsn_code: (item.product as any).hsn_code || "",
-                              gst_percentage: (item.product as any).gst_percentage === null || (item.product as any).gst_percentage === undefined
-                                ? ""
-                                : String((item.product as any).gst_percentage),
-                              gst_tax_category: (item.product as any).gst_tax_category || "Taxable",
-                            });
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-[10px] font-bold text-blue-700 hover:bg-blue-100"
-                        >
-                          <Pencil className="h-3 w-3" /> Edit
-                        </button>
-                        <div className="flex items-center border border-slate-200 rounded-xl overflow-hidden bg-slate-50">
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateQuantity(item.product.id, -1)}
-                            className="w-8 h-8 flex items-center justify-center hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          <span className="w-8 text-center font-extrabold text-xs text-slate-800">{item.quantity}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateQuantity(item.product.id, 1)}
-                            className="w-8 h-8 flex items-center justify-center hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
-
-                        <span className="font-black text-slate-900 text-xs w-20 text-right">{formatCurrency(lineTotal)}</span>
-
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveItem(item.product.id)}
-                          className="p-2 text-rose-500 hover:bg-rose-50 rounded-xl transition cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                      return (
+                        <tr key={item.product.id} className="hover:bg-slate-50/80">
+                          <td className="p-3">
+                            <span className="font-extrabold text-slate-900 block">{item.product.name}</span>
+                            <span className="text-[10px] text-slate-400">{item.product.unit || "pc"}</span>
+                          </td>
+                          <td className="p-3 font-mono text-slate-700 font-bold">{formatCurrency(mrp)}</td>
+                          <td className="p-3 font-bold text-emerald-600">{formatCurrency(salePrice)}</td>
+                          <td className="p-3">
+                            {dType !== 'none' && dVal > 0 ? (
+                              <span className="px-2 py-0.5 bg-rose-100 text-rose-700 font-black rounded-md text-[10px]">
+                                {dType === 'percentage' ? `${dVal}% OFF` : `${formatCurrency(dVal)} OFF`}
+                              </span>
+                            ) : unitDisc > 0 ? (
+                              <span className="px-2 py-0.5 bg-rose-100 text-rose-700 font-black rounded-md text-[10px]">
+                                {formatCurrency(unitDisc)} OFF
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 text-[11px]">No Discount</span>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            <div className="flex items-center border border-slate-200 rounded-xl overflow-hidden bg-slate-50 w-fit">
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateQuantity(item.product.id, -1)}
+                                className="w-7 h-7 flex items-center justify-center hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="w-8 text-center font-extrabold text-xs text-slate-800">{item.quantity}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateQuantity(item.product.id, 1)}
+                                className="w-7 h-7 flex items-center justify-center hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </td>
+                          <td className="p-3 font-black text-slate-900 text-right">{formatCurrency(lineTotal)}</td>
+                          <td className="p-3 text-center space-x-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setErrorMsg("");
+                                setEditingProduct({
+                                  ...item.product,
+                                  name: item.product.name || "",
+                                  barcode: (item.product as any).barcode || "",
+                                  category: item.product.category || "General",
+                                  purchase_price: String(item.product.purchase_price ?? ""),
+                                  selling_price: String(item.product.selling_price ?? ""),
+                                  mrp: item.product.mrp || item.product.selling_price || 0,
+                                  discount_type: item.product.discount_type || 'none',
+                                  discount_value: item.product.discount_value || 0,
+                                  hsn_code: (item.product as any).hsn_code || "",
+                                  gst_percentage: (item.product as any).gst_percentage === null || (item.product as any).gst_percentage === undefined
+                                    ? ""
+                                    : String((item.product as any).gst_percentage),
+                                  gst_tax_category: (item.product as any).gst_tax_category || "Taxable",
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-100"
+                            >
+                              <Pencil className="h-3 w-3" /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItem(item.product.id)}
+                              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer inline-block"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
@@ -1307,8 +1347,16 @@ function BillingContent() {
 
             <div className="space-y-2.5 text-xs font-semibold text-slate-700">
               <div className="flex justify-between">
-                <span>Subtotal:</span>
-                <span className="font-bold text-slate-900">{formatCurrency(subtotal)}</span>
+                <span>MRP Subtotal:</span>
+                <span className="font-bold text-slate-900">{formatCurrency(mrpSubtotal)}</span>
+              </div>
+              <div className="flex justify-between text-emerald-700">
+                <span>Product Discounts:</span>
+                <span className="font-bold">-{formatCurrency(totalProductDiscounts)}</span>
+              </div>
+              <div className="flex justify-between border-t pt-1.5 font-bold text-slate-900">
+                <span>Sale Price Subtotal:</span>
+                <span>{formatCurrency(subtotal)}</span>
               </div>
               {gstEnabled && (
                 <div className="flex justify-between">
@@ -1317,7 +1365,7 @@ function BillingContent() {
                 </div>
               )}
               <div className="flex justify-between items-center">
-                <span>Discount (₹):</span>
+                <span>Additional Bill Discount (₹):</span>
                 <input
                   type="number"
                   min="0"
