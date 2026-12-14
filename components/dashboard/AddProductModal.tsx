@@ -22,23 +22,75 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
   const [isAddingNewCat, setIsAddingNewCat] = useState(false);
 
   const [purchasePrice, setPurchasePrice] = useState<number | string>(initialProduct?.purchase_price ?? 100);
-  const [sellingPrice, setSellingPrice] = useState<number>(initialProduct?.selling_price ?? 120);
+  const [mrp, setMrp] = useState<number | string>(initialProduct?.mrp ?? 155);
+  const [sellingPrice, setSellingPrice] = useState<number | string>(initialProduct?.selling_price ?? 145);
   const [discountType, setDiscountType] = useState<"none" | "percentage" | "fixed">(initialProduct?.discount_type || "none");
   const [discountValue, setDiscountValue] = useState<number | string>(initialProduct?.discount_value ?? 0);
   const [openingStock, setOpeningStock] = useState<number>(initialProduct?.stock_quantity ?? 50);
   const [minimumStock, setMinimumStock] = useState<number>(initialProduct?.minimum_stock ?? 10);
   const [unit, setUnit] = useState(initialProduct?.unit || "Piece");
 
-  const finalSellingPrice = useMemo(() => {
-    const base = Number(sellingPrice) || 0;
+  const handleMrpChange = (newMrp: number | string) => {
+    setMrp(newMrp);
+    const base = Number(newMrp) || 0;
     const val = Number(discountValue) || 0;
-    if (discountType === 'percentage') {
-      return Math.max(0, base - (base * (val / 100)));
+    if (discountType === 'none') {
+      setSellingPrice(base);
     } else if (discountType === 'fixed') {
-      return Math.max(0, base - val);
+      setSellingPrice(Math.max(0, base - val));
+    } else if (discountType === 'percentage') {
+      setSellingPrice(Math.max(0, base - (base * (val / 100))));
     }
-    return base;
-  }, [sellingPrice, discountType, discountValue]);
+  };
+
+  const handleDiscountTypeChange = (newType: "none" | "percentage" | "fixed") => {
+    setDiscountType(newType);
+    const base = Number(mrp) || 0;
+    if (newType === 'none') {
+      setDiscountValue(0);
+      setSellingPrice(base);
+    } else if (newType === 'fixed') {
+      const val = Number(discountValue) || 0;
+      setSellingPrice(Math.max(0, base - val));
+    } else if (newType === 'percentage') {
+      const val = Number(discountValue) || 0;
+      setSellingPrice(Math.max(0, base - (base * (val / 100))));
+    }
+  };
+
+  const handleDiscountValueChange = (newVal: number | string) => {
+    setDiscountValue(newVal);
+    const base = Number(mrp) || 0;
+    const val = Number(newVal) || 0;
+    if (discountType === 'fixed') {
+      setSellingPrice(Math.max(0, base - val));
+    } else if (discountType === 'percentage') {
+      setSellingPrice(Math.max(0, base - (base * (val / 100))));
+    }
+  };
+
+  const handleSellingPriceChange = (newSp: number | string) => {
+    setSellingPrice(newSp);
+    const base = Number(mrp) || 0;
+    const sp = Number(newSp) || 0;
+    const diff = base - sp;
+    if (diff > 0 && base > 0) {
+      if (discountType === 'none' || discountType === 'fixed') {
+        setDiscountType('fixed');
+        setDiscountValue(diff);
+      } else if (discountType === 'percentage') {
+        const pct = Number((diff / base * 100).toFixed(2));
+        setDiscountValue(pct);
+      }
+    } else {
+      setDiscountType('none');
+      setDiscountValue(0);
+    }
+  };
+
+  const finalSellingPrice = useMemo(() => {
+    return Number(sellingPrice) || 0;
+  }, [sellingPrice]);
 
   // GST & HSN/SAC Details State
   const [hsnCode, setHsnCode] = useState(initialProduct?.hsn_code || "");
@@ -59,7 +111,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
   const [newExpiryDate, setNewExpiryDate] = useState("");
   const [newBatchQty, setNewBatchQty] = useState<number>(10);
   const [newBatchPurchasePrice, setNewBatchPurchasePrice] = useState<number>(typeof purchasePrice === 'number' ? purchasePrice : 100);
-  const [newBatchSellingPrice, setNewBatchSellingPrice] = useState<number>(sellingPrice);
+  const [newBatchSellingPrice, setNewBatchSellingPrice] = useState<number>(Number(sellingPrice) || 0);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -72,7 +124,8 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
       setCategory(initialProduct.category || "Grocery");
       setCategoryId(initialProduct.category_id || null);
       setPurchasePrice(initialProduct.purchase_price ?? 100);
-      setSellingPrice(initialProduct.mrp ?? initialProduct.selling_price ?? 120);
+      setMrp(initialProduct.mrp ?? 155);
+      setSellingPrice(initialProduct.selling_price ?? 145);
       const rawType = String(initialProduct.discount_type || "none").toLowerCase().trim();
       const normalizedType = ["percentage", "fixed", "none"].includes(rawType) ? rawType : "none";
       setDiscountType(normalizedType as any);
@@ -92,7 +145,8 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
       setCategory("Grocery");
       setCategoryId(null);
       setPurchasePrice(100);
-      setSellingPrice(120);
+      setMrp(155);
+      setSellingPrice(145);
       setDiscountType("none");
       setDiscountValue(0);
       setOpeningStock(50);
@@ -307,7 +361,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
         categoryId: resolvedCatId,
         purchasePrice: pPrice,
         sellingPrice: Number(sellingPrice) || 0,
-        mrp: Number(sellingPrice) || 0,
+        mrp: Number(mrp) || Number(sellingPrice) || 0,
         discountType,
         discountValue: dVal,
         stockQuantity: finalStockQty,
@@ -617,7 +671,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
                 Pricing
               </h3>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label style={labelStyle}>
                     {itemType === 'service' ? "Cost Price ₹ (Optional)" : "Purchase Price ₹ *"}
@@ -635,14 +689,28 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
                 </div>
 
                 <div>
-                  <label style={labelStyle}>Selling Price / MRP ₹ *</label>
+                  <label style={labelStyle}>MRP ₹ *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={mrp}
+                    onChange={(e) => handleMrpChange(e.target.value === "" ? "" : Number(e.target.value))}
+                    placeholder="0.00"
+                    style={inputStyle}
+                  />
+                </div>
+
+                <div>
+                  <label style={labelStyle}>Selling Price ₹ *</label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
                     required
                     value={sellingPrice}
-                    onChange={(e) => setSellingPrice(Number(e.target.value))}
+                    onChange={(e) => handleSellingPriceChange(e.target.value === "" ? "" : Number(e.target.value))}
                     placeholder="0.00"
                     style={inputStyle}
                   />
@@ -654,7 +722,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
                   <label style={labelStyle}>Discount Type</label>
                   <select
                     value={discountType}
-                    onChange={(e) => setDiscountType(e.target.value as any)}
+                    onChange={(e) => handleDiscountTypeChange(e.target.value as any)}
                     style={inputStyle}
                   >
                     <option value="none">No Discount</option>
@@ -671,11 +739,11 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
                     <input
                       type="number"
                       min="0"
-                      max={discountType === "percentage" ? "100" : String(sellingPrice)}
+                      max={discountType === "percentage" ? "100" : String(mrp)}
                       step="0.01"
                       required
                       value={discountValue}
-                      onChange={(e) => setDiscountValue(e.target.value === "" ? "" : Number(e.target.value))}
+                      onChange={(e) => handleDiscountValueChange(e.target.value === "" ? "" : Number(e.target.value))}
                       placeholder={discountType === "percentage" ? "e.g. 10" : "e.g. 50"}
                       style={inputStyle}
                     />
