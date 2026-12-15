@@ -40,6 +40,7 @@ export interface Product {
   hsn_code?: string | null;
   gst_percentage?: number | null;
   gst_tax_category?: string | null;
+  gst_calculation_type?: 'Exclusive' | 'Inclusive' | null;
   item_type?: 'physical' | 'service';
   discount_type?: 'none' | 'percentage' | 'fixed';
   discount_value?: number;

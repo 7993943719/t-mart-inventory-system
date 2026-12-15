@@ -151,7 +151,30 @@ export default function ProductsPage() {
       if (rpcErr) {
         throw new Error(rpcErr.message || "Failed to load products securely via RPC.");
       }
-      setProducts((rpcData || []) as unknown as Product[]);
+      // Fetch GST settings separately because the current RPC does not return them.
+      const { data: gstData, error: gstErr } = await supabase
+        .from("products")
+        .select("id, gst_tax_category, gst_calculation_type")
+        .eq("business_id", bizId);
+
+      if (gstErr) {
+        throw new Error(`Failed to load product GST settings: ${gstErr.message}`);
+      }
+
+      const gstByProductId = new Map(
+        (gstData || []).map((item) => [item.id, item])
+      );
+
+      const productsWithGst = ((rpcData || []) as unknown as Product[]).map((product) => {
+        const gst = gstByProductId.get(product.id);
+        return {
+          ...product,
+          gst_tax_category: gst?.gst_tax_category ?? null,
+          gst_calculation_type: gst?.gst_calculation_type ?? null,
+        };
+      });
+
+      setProducts(productsWithGst);
 
       await loadCategories();
     } catch (err: any) {

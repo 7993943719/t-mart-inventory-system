@@ -29,6 +29,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
   const [openingStock, setOpeningStock] = useState<number>(initialProduct?.stock_quantity ?? 50);
   const [minimumStock, setMinimumStock] = useState<number>(initialProduct?.minimum_stock ?? 10);
   const [unit, setUnit] = useState(initialProduct?.unit || "Piece");
+  const [gstCalculationType, setGstCalculationType] = useState<"Inclusive" | "Exclusive" | "">(initialProduct?.gst_calculation_type === "Inclusive" || initialProduct?.gst_calculation_type === "Exclusive" ? initialProduct.gst_calculation_type : "");
 
   const handleMrpChange = (newMrp: number | string) => {
     setMrp(newMrp);
@@ -101,6 +102,18 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
   );
   const [gstTaxCategory, setGstTaxCategory] = useState(initialProduct?.gst_tax_category || "Taxable");
 
+  const showGstPricingType = useMemo(() => {
+    const parsedGst = gstPercentage.trim() !== "" ? Number(gstPercentage) : 0;
+    const isTaxable = gstTaxCategory === "Taxable";
+    return isTaxable && parsedGst > 0;
+  }, [gstPercentage, gstTaxCategory]);
+
+  useEffect(() => {
+    if (!showGstPricingType) {
+      setGstCalculationType("");
+    }
+  }, [showGstPricingType]);
+
   // Expiry & Batch Tracking State
   const [trackExpiry, setTrackExpiry] = useState<boolean>(Boolean(initialProduct?.track_expiry));
   const [batchesList, setBatchesList] = useState<any[]>(initialProduct?.batches || []);
@@ -136,6 +149,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
       setHsnCode(initialProduct.hsn_code || "");
       setGstPercentage(initialProduct.gst_percentage !== undefined && initialProduct.gst_percentage !== null ? String(initialProduct.gst_percentage) : "");
       setGstTaxCategory(initialProduct.gst_tax_category || "Taxable");
+      setGstCalculationType(initialProduct.gst_calculation_type || "");
       setTrackExpiry(Boolean(initialProduct.track_expiry));
       setBatchesList(initialProduct.batches || []);
     } else {
@@ -155,6 +169,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
       setHsnCode("");
       setGstPercentage("");
       setGstTaxCategory("Taxable");
+      setGstCalculationType("");
       setTrackExpiry(false);
       setBatchesList([]);
     }
@@ -282,6 +297,13 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
       setErrorMsg("Please enter a valid GST percentage between 0 and 100.");
       return;
     }
+    if (showGstPricingType) {
+      if (!gstCalculationType || (gstCalculationType !== "Inclusive" && gstCalculationType !== "Exclusive")) {
+        setErrorMsg("Please select a GST Pricing Type (Inclusive or Exclusive) for taxable items with GST > 0%.");
+        setSubmitting(false);
+        return;
+      }
+    }
 
     if (itemType === 'physical' && trackExpiry && batchesList.length === 0 && openingStock > 0) {
       setErrorMsg("Please create at least one batch when expiry tracking is enabled and opening stock is greater than zero.");
@@ -373,6 +395,11 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
         hsnCode: hsnCode.trim(),
         gstPercentage: parsedGst,
         gstTaxCategory: gstTaxCategory,
+        gstCalculationType:
+          showGstPricingType &&
+          (gstCalculationType === "Inclusive" || gstCalculationType === "Exclusive")
+            ? gstCalculationType
+            : null,
         itemType: itemType,
       });
 
@@ -811,6 +838,22 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
                     <option value="Zero-Rated">Zero-Rated</option>
                   </select>
                 </div>
+
+                {showGstPricingType && (
+                  <div>
+                    <label style={labelStyle}>GST Pricing Type *</label>
+                    <select
+                      value={gstCalculationType}
+                      onChange={(e) => setGstCalculationType(e.target.value as "Inclusive" | "Exclusive" | "")}
+                      style={inputStyle}
+                      required
+                    >
+                      <option value="">-- Select GST Pricing Type --</option>
+                      <option value="Exclusive">Exclusive — GST calculated on top of selling price</option>
+                      <option value="Inclusive">Inclusive — Selling price already includes GST</option>
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
 

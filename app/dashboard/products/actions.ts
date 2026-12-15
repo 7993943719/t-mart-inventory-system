@@ -51,6 +51,7 @@ export async function saveProductAction(input: {
   itemType?: 'physical' | 'service';
   discountType?: 'none' | 'percentage' | 'fixed';
   discountValue?: number | null;
+  gstCalculationType?: 'Inclusive' | 'Exclusive' | null;
 }) {
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -136,6 +137,36 @@ export async function saveProductAction(input: {
     if (dVal > 0) throw new Error("Discount value must be 0 when discount type is none.");
   }
 
+  // Validate GST calculation type on the server.
+  // Only taxable products/services with a positive GST rate require Inclusive/Exclusive.
+  const gstRate =
+    input.gstPercentage !== undefined &&
+    input.gstPercentage !== null &&
+    String(input.gstPercentage).trim() !== ""
+      ? Number(input.gstPercentage)
+      : null;
+  const gstCategory = String(input.gstTaxCategory || "Taxable").trim();
+  const needsGstCalculationType =
+    gstCategory.toLowerCase() === "taxable" &&
+    gstRate !== null &&
+    Number.isFinite(gstRate) &&
+    gstRate > 0;
+
+  if (gstRate !== null && (!Number.isFinite(gstRate) || gstRate < 0 || gstRate > 100)) {
+    throw new Error("GST rate must be between 0 and 100.");
+  }
+
+  let normalizedGstCalculationType: "Inclusive" | "Exclusive" | null = null;
+  if (needsGstCalculationType) {
+    if (
+      input.gstCalculationType !== "Inclusive" &&
+      input.gstCalculationType !== "Exclusive"
+    ) {
+      throw new Error("Please select whether the selling price is GST Inclusive or Exclusive.");
+    }
+    normalizedGstCalculationType = input.gstCalculationType;
+  }
+
   // Pure metadata payload including HSN/SAC, GST details, and discount fields (purchase_price excluded to enforce secure RPC-only updates)
   const productPayload: any = {
     name: input.name.trim(),
@@ -149,8 +180,9 @@ export async function saveProductAction(input: {
     minimum_stock: itemType === 'service' ? 0 : (Number(input.minimumStock) || 10),
     unit: input.unit.trim(),
     hsn_code: input.hsnCode?.trim() || null,
-    gst_percentage: input.gstPercentage !== undefined && input.gstPercentage !== null && String(input.gstPercentage).trim() !== "" ? Number(input.gstPercentage) : null,
-    gst_tax_category: input.gstTaxCategory?.trim() || "Taxable",
+    gst_percentage: gstRate,
+    gst_tax_category: gstCategory,
+    gst_calculation_type: normalizedGstCalculationType,
     item_type: itemType,
   };
 
@@ -176,7 +208,9 @@ export async function saveProductAction(input: {
         p_expiry_date: input.openingExpiryDate || null,
         p_manufacture_date: null,
       });
-      if (trackErr) throw new Error(`Failed to update expiry tracking: ${trackErr.message}`);
+      if (trackErr) {
+        throw new Error("Failed to update expiry tracking: " + trackErr.message);
+      }
     }
   } else {
     isNewProduct = true;
@@ -218,7 +252,7 @@ export async function saveProductAction(input: {
         });
 
         if (stockErr) {
-          throw new Error(`Product saved (ID: ${savedProductId}), but initial stock movement failed: ${stockErr.message}.`);
+          throw new Error("Product saved (ID: " + savedProductId + "), but initial stock movement failed: " + stockErr.message + ".");
         }
       }
 
@@ -233,7 +267,7 @@ export async function saveProductAction(input: {
         });
 
         if (batchErr) {
-          throw new Error(`Product saved (ID: ${savedProductId}) and initial stock logged, but opening batch assignment failed: ${batchErr.message}.`);
+          throw new Error("Product saved (ID: " + savedProductId + ") and initial stock logged, but opening batch assignment failed: " + batchErr.message + ".");
         }
       }
     } else if (itemType === 'physical' && isTrackExpiry && savedProductId) {
@@ -246,7 +280,7 @@ export async function saveProductAction(input: {
         p_manufacture_date: null,
       });
       if (trackErr) {
-        throw new Error(`Product saved (ID: ${savedProductId}), but enabling expiry tracking failed: ${trackErr.message}`);
+        throw new Error("Product saved (ID: " + savedProductId + "), but enabling expiry tracking failed: " + trackErr.message);
       }
     }
   }
@@ -259,7 +293,7 @@ export async function saveProductAction(input: {
       p_purchase_price: Number(input.purchasePrice) || 0,
     });
     if (priceErr) {
-      throw new Error(`Product saved (ID: ${savedProductId}), but purchase price update failed: ${priceErr.message}`);
+      throw new Error("Product saved (ID: " + savedProductId + "), but purchase price update failed: " + priceErr.message + ".");
     }
   }
 
@@ -413,3 +447,4 @@ export async function deleteCategoryAction(input: {
   revalidatePath("/dashboard/products");
   return { success: true, message: "Category deleted successfully." };
 }
+
