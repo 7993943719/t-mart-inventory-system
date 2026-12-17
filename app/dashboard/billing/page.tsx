@@ -552,9 +552,14 @@ function BillingContent() {
   const sgstAmount = isTelangana ? totalGst / 2 : 0;
   const igstAmount = !isTelangana ? totalGst : 0;
 
-  const grandTotal = Math.max(0, taxableSubtotal + totalGst);
-  const balanceDue = Math.max(0, grandTotal - (amountPaid ? Number(amountPaid) : grandTotal));
+  const unroundedGrandTotal = Math.max(0, taxableSubtotal + totalGst);
+  const grandTotal = Math.round(unroundedGrandTotal);
+  const roundOff = Number((grandTotal - unroundedGrandTotal).toFixed(2));
 
+  const balanceDue = Math.max(
+    0,
+    Number((grandTotal - (amountPaid ? Number(amountPaid) : grandTotal)).toFixed(2))
+  );
   const categories = ["ALL", ...Array.from(new Set(products.map((p) => p.category || "General")))];
 
   const filteredProducts = products.filter((p) => {
@@ -842,6 +847,7 @@ function BillingContent() {
         subtotal: subtotal.toFixed(2),
         tax: totalGst.toFixed(2),
         discount: discount.toFixed(2),
+        round_off: roundOff.toFixed(2),
         grand_total: grandTotal.toFixed(2),
         amount_paid: paidNum.toFixed(2),
         balance_due: balanceNum.toFixed(2),
@@ -948,6 +954,7 @@ function BillingContent() {
           <div class="flex"><span>Subtotal:</span> <span>${formatCurrency(lastSaleReceipt.subtotal)}</span></div>
           ${Number(lastSaleReceipt.tax) > 0 ? `<div class="flex"><span>GST (${taxRate}%):</span> <span>${formatCurrency(lastSaleReceipt.tax)}</span></div>` : ""}
           <div class="flex"><span>Discount:</span> <span>${formatCurrency(lastSaleReceipt.discount)}</span></div>
+          ${Number(lastSaleReceipt.round_off) !== 0 ? `<div class="flex"><span>Round Off:</span><span>${Number(lastSaleReceipt.round_off) > 0 ? "+" : ""}${formatCurrency(lastSaleReceipt.round_off)}</span></div>` : ""}
           <div class="flex bold" style="font-size:14px;"><span>GRAND TOTAL:</span> <span>${formatCurrency(lastSaleReceipt.grand_total)}</span></div>
           <div class="divider"></div>
           <div class="flex"><span>Amount Paid:</span> <span>${formatCurrency(lastSaleReceipt.amount_paid)}</span></div>
@@ -1465,13 +1472,18 @@ function BillingContent() {
                   className="w-28 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-right outline-none focus:border-blue-600 h-9"
                 />
               </div>
+
+              <div className="flex justify-between text-slate-600">
+                <span>Round Off:</span>
+                <span>{roundOff > 0 ? "+" : ""}{formatCurrency(roundOff)}</span>
+              </div>
+
               <div className="border-t pt-2 flex justify-between text-sm font-black text-slate-900">
                 <span>Grand Total:</span>
                 <span className="text-blue-600">{formatCurrency(grandTotal)}</span>
               </div>
-            </div>
 
-            <div className="space-y-3 pt-2 border-t">
+              <div className="space-y-3 pt-2 border-t">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">Payment Method</label>
                 <select
@@ -1514,6 +1526,7 @@ function BillingContent() {
               {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <><CheckCircle2 className="w-5 h-5" /> Complete Sale ({formatCurrency(grandTotal)})</>}
             </button>
           </div>
+        </div>
         </div>
       )}
       </>
