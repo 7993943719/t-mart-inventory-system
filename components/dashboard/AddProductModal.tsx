@@ -9,9 +9,10 @@ interface AddProductModalProps {
   onClose: () => void;
   onSuccess?: () => void;
   initialProduct?: any;
+  onOpenExisting?: (product: any) => void;
 }
 
-export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProductModalProps) {
+export function AddProductModal({ onClose, onSuccess, initialProduct, onOpenExisting }: AddProductModalProps) {
   const [supabase] = useState(() => createClient());
   const [itemType, setItemType] = useState<"physical" | "service">(initialProduct?.item_type || "physical");
   const [name, setName] = useState(initialProduct?.name || "");
@@ -128,6 +129,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [existingProduct, setExistingProduct] = useState<any | null>(null);
 
   useEffect(() => {
     if (initialProduct) {
@@ -312,6 +314,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
 
     setSubmitting(true);
     setErrorMsg("");
+    setExistingProduct(null);
 
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -335,6 +338,37 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
 
       if (!activeBusinessId) {
         throw new Error("No active business workspace found. Please select or join a valid business before adding items.");
+      }
+
+      // Prevent duplicate product/service names or barcodes inside this business.
+      // Exclude the current record while editing so unchanged values remain valid.
+      const { data: existingItems, error: duplicateCheckError } = await supabase
+        .from("products")
+        .select("id, name, barcode")
+        .eq("business_id", activeBusinessId);
+
+      if (duplicateCheckError) {
+        throw new Error(`Could not verify duplicate products: ${duplicateCheckError.message}`);
+      }
+
+      const normalize = (value: unknown) => String(value ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+      const normalizedName = normalize(name);
+      const normalizedBarcode = normalize(barcode);
+      const duplicate = (existingItems || []).find((product: any) => {
+        if (initialProduct?.id && product.id === initialProduct.id) return false;
+        const sameName = normalizedName && normalize(product.name) === normalizedName;
+        const sameBarcode = normalizedBarcode && normalize(product.barcode) === normalizedBarcode;
+        return sameName || sameBarcode;
+      });
+
+      if (duplicate) {
+        setExistingProduct(duplicate);
+        const reason = normalize(duplicate.name) === normalizedName
+          ? "A product with this name already exists."
+          : "A product with this barcode already exists.";
+        setErrorMsg(`${reason} Open the existing product instead of creating a duplicate.`);
+        setSubmitting(false);
+        return;
       }
 
       let resolvedCatId = categoryId;
@@ -512,6 +546,15 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
         {errorMsg && (
           <div style={{ flexShrink: 0, margin: "16px 24px 0 24px", padding: "12px", background: "#fff1f2", border: "1px solid #fecdd3", color: "#be123c", borderRadius: "10px", fontSize: "12px", fontWeight: 700 }}>
             {errorMsg}
+            {existingProduct && onOpenExisting && (
+              <button
+                type="button"
+                onClick={() => onOpenExisting(existingProduct)}
+                style={{ display: "block", marginTop: "10px", padding: "9px 12px", border: "none", borderRadius: "8px", background: "#1D4ED8", color: "#FFFFFF", fontWeight: 800, cursor: "pointer" }}
+              >
+                Open Existing Product
+              </button>
+            )}
           </div>
         )}
 
@@ -599,7 +642,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
                     type="text"
                     required
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => { setName(e.target.value); setExistingProduct(null); }}
                     placeholder={itemType === 'service' ? "e.g. Delivery Service" : "Enter product name"}
                     style={inputStyle}
                   />
@@ -611,7 +654,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct }: AddProdu
                     type="text"
                     required={itemType === 'physical'}
                     value={barcode}
-                    onChange={(e) => setBarcode(e.target.value)}
+                    onChange={(e) => { setBarcode(e.target.value); setExistingProduct(null); }}
                     placeholder={itemType === 'service' ? "e.g. SRV-001 (Optional)" : "Enter SKU or scan barcode"}
                     style={inputStyle}
                   />

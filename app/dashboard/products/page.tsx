@@ -641,6 +641,16 @@ export default function ProductsPage() {
             setShowAddProduct(false);
             setEditingProduct(null);
           }}
+          onOpenExisting={(product) => {
+            setShowAddProduct(false);
+            setEditingProduct(null);
+            const match = products.find((item) => item.id === product.id);
+            if (match) {
+              void handleEdit(match);
+            } else {
+              setErrorMsg("The existing product was found, but it is not in the current product list. Refresh the page and try again.");
+            }
+          }}
           onSuccess={() => {
             loadProducts();
             setSuccessMsg("Product saved successfully!");
