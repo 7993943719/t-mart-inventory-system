@@ -250,7 +250,10 @@ function BillingContent() {
         const [itemsRes, paymentsRes, catalogRes] = await Promise.all([
           supabase.from("sale_items").select("*").eq("sale_id", targetSaleId),
           supabase.from("sales_payments").select("*").eq("sale_id", targetSaleId),
-          supabase.from("products").select("id, name").eq("business_id", activeBizId),
+          supabase
+            .from("products")
+            .select("id, name, gst_percentage, gst_tax_category, gst_calculation_type")
+            .eq("business_id", activeBizId),
         ]);
 
         if (requestId !== loadRequestIdRef.current) return;
@@ -279,7 +282,9 @@ function BillingContent() {
             return;
           }
 
-          const prodMap = new Map((catalogRes.data || []).map((p: any) => [p.id, p.name]));
+          const prodMap = new Map(
+            (catalogRes.data || []).map((p: any) => [p.id, p])
+          );
 
           const initialEditMapped = activeItems.map((item: any) => {
             if (!item.product_id || typeof item.product_id !== "string" || item.product_id.trim() === "") {
@@ -295,7 +300,13 @@ function BillingContent() {
             }
             return {
               product_id: item.product_id,
-              product_name: item.product_name || prodMap.get(item.product_id) || "Historical Product",
+              product_name:
+                item.product_name ||
+                (prodMap.get(item.product_id) as any)?.name ||
+                "Historical Product",
+              gst_percentage: (prodMap.get(item.product_id) as any)?.gst_percentage ?? null,
+              gst_tax_category: (prodMap.get(item.product_id) as any)?.gst_tax_category ?? "Taxable",
+              gst_calculation_type: (prodMap.get(item.product_id) as any)?.gst_calculation_type ?? "Exclusive",
               quantity: Number(rawQty),
               selling_price: Number(rawPrice),
               cost_price_at_sale: item.cost_price_at_sale !== undefined ? item.cost_price_at_sale : null

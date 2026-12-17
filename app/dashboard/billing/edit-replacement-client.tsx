@@ -10,6 +10,9 @@ interface EditItem {
   selling_price: number;
   cost_price_at_sale?: number | null;
   replaces_original_name?: string;
+  gst_percentage?: number | null;
+  gst_tax_category?: string | null;
+  gst_calculation_type?: string | null;
 }
 
 interface ProductCatalogItem {
@@ -17,6 +20,9 @@ interface ProductCatalogItem {
   name: string;
   selling_price: number;
   stock_quantity: number;
+  gst_percentage?: number | null;
+  gst_tax_category?: string | null;
+  gst_calculation_type?: string | null;
 }
 
 interface EditReplacementClientProps {
@@ -118,7 +124,7 @@ export default function EditReplacementClient({
       try {
         const { data, error } = await supabase
           .from("products")
-          .select("id, name, selling_price, stock_quantity")
+          .select("id, name, selling_price, stock_quantity, gst_percentage, gst_tax_category, gst_calculation_type")
           .eq("business_id", businessId)
           .ilike("name", `%${searchQuery}%`)
           .limit(10);
@@ -151,7 +157,7 @@ export default function EditReplacementClient({
       try {
         const { data, error } = await supabase
           .from("products")
-          .select("id, name, selling_price, stock_quantity")
+          .select("id, name, selling_price, stock_quantity, gst_percentage, gst_tax_category, gst_calculation_type")
           .eq("business_id", businessId)
           .ilike("name", `%${replaceSearchQuery}%`)
           .limit(10);
@@ -200,6 +206,7 @@ export default function EditReplacementClient({
       setErrorMsg(`Product "${prod.name}" is already in the invoice. Duplicate lines are prohibited.`);
       return;
     }
+
     setItems([
       ...items,
       {
@@ -208,6 +215,9 @@ export default function EditReplacementClient({
         quantity: 1,
         selling_price: prod.selling_price || 0,
         cost_price_at_sale: null,
+        gst_percentage: prod.gst_percentage ?? null,
+        gst_tax_category: prod.gst_tax_category ?? "Taxable",
+        gst_calculation_type: prod.gst_calculation_type ?? "Exclusive",
       },
     ]);
     setSearchQuery("");
@@ -243,6 +253,9 @@ export default function EditReplacementClient({
       selling_price: newProd.selling_price || 0,
       cost_price_at_sale: null,
       replaces_original_name: originalName,
+      gst_percentage: newProd.gst_percentage ?? null,
+      gst_tax_category: newProd.gst_tax_category ?? "Taxable",
+      gst_calculation_type: newProd.gst_calculation_type ?? "Exclusive",
     };
 
     setItems(updated);
@@ -392,6 +405,36 @@ export default function EditReplacementClient({
         ) : (
           items.map((item, idx) => {
             const lineTotal = item.quantity * item.selling_price;
+            const allocatedDiscount =
+              subtotal > 0 ? validDiscount * (lineTotal / subtotal) : 0;
+            const discountedLineValue = Math.max(0, lineTotal - allocatedDiscount);
+            const gstCategory = String(item.gst_tax_category || "Taxable")
+              .trim()
+              .toLowerCase()
+              .replace(/[\s_-]+/g, "");
+            const isTaxableCategory = ![
+              "exempt",
+              "zerorated",
+              "nilrated",
+              "nongst",
+            ].includes(gstCategory);
+            const parsedGstRate = Number(item.gst_percentage);
+            const hasGst =
+              isTaxableCategory &&
+              item.gst_percentage !== null &&
+              item.gst_percentage !== undefined &&
+              String(item.gst_percentage).trim() !== "" &&
+              Number.isFinite(parsedGstRate) &&
+              parsedGstRate > 0;
+            const gstCalculationType =
+              String(item.gst_calculation_type || "Exclusive").trim().toLowerCase();
+            const isGstInclusive = gstCalculationType === "inclusive";
+            const displayedGstAmount = hasGst
+              ? isGstInclusive
+                ? discountedLineValue -
+                  discountedLineValue * (100 / (100 + parsedGstRate))
+                : discountedLineValue * (parsedGstRate / 100)
+              : 0;
             return (
               <div key={idx} className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 bg-gray-50 rounded-lg border gap-3 relative">
                 <div className="flex-1">
@@ -416,9 +459,18 @@ export default function EditReplacementClient({
                   <p className="text-xs text-gray-500 mt-0.5">
                     Cost Snapshot: {item.cost_price_at_sale !== null && item.cost_price_at_sale !== undefined ? `₹${item.cost_price_at_sale}` : "NULL (Legacy Opening Stock)"}
                   </p>
-                  <p className="text-xs font-bold text-blue-700 mt-1">
-                    Line Total: ₹{lineTotal.toFixed(2)}
-                  </p>
+                  <div className="mt-1 space-y-0.5">
+                    <p className="text-xs font-bold text-blue-700">
+                      Line Total: ₹{lineTotal.toFixed(2)}
+                    </p>
+                    <p className="text-xs text-gray-600">
+                      GST Rate: {hasGst ? `${parsedGstRate}%` : "No GST"}
+                      {hasGst ? ` • ${isGstInclusive ? "Inclusive" : "Exclusive"}` : ""}
+                    </p>
+                    <p className="text-xs font-semibold text-emerald-700">
+                      GST Amount: ₹{displayedGstAmount.toFixed(2)}
+                    </p>
+                  </div>
                 </div>
 
                 <div className="flex items-center space-x-2 w-full sm:w-auto justify-end flex-wrap gap-y-2">
@@ -719,4 +771,3 @@ export default function EditReplacementClient({
     </div>
   );
 }
-
