@@ -482,8 +482,77 @@ function BillingContent() {
     return acc + (unitDisc * item.quantity);
   }, 0);
 
-  const taxAmount = gstEnabled ? (subtotal * taxRate) / 100 : 0;
-  const grandTotal = Math.max(0, subtotal + taxAmount - discount);
+  let totalGst = 0;
+  let taxableSubtotal = 0;
+  const evaluatedCartItems = cart.map((item) => {
+    const salePrice = item.customPrice !== undefined ? item.customPrice : Number(item.product.selling_price || 0);
+    const itemSubtotal = salePrice * item.quantity;
+    const proportion = subtotal > 0 ? itemSubtotal / subtotal : 0;
+    const allocatedBillDiscount = discount * proportion;
+    const netGrossValue = Math.max(0, itemSubtotal - allocatedBillDiscount);
+
+        const rawGst = item.product.gst_percentage;
+        const gstCategory = String(item.product.gst_tax_category || "Taxable")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s_-]+/g, "");
+
+        const isTaxableCategory = ![
+          "exempt",
+          "zerorated",
+          "nilrated",
+          "nongst",
+        ].includes(gstCategory);
+
+        const hasGst =
+          isTaxableCategory &&
+          rawGst !== null &&
+          rawGst !== undefined &&
+          String(rawGst).trim() !== "";
+    const gstRate = hasGst ? Number(rawGst) : 0;
+    const calcType = String(item.product.gst_calculation_type || "Exclusive").trim();
+
+    let netTaxableValue = 0;
+    let gstAmount = 0;
+    let lineTotal = 0;
+
+    if (hasGst && gstRate > 0) {
+      if (calcType.toLowerCase() === "inclusive") {
+        lineTotal = Number(netGrossValue.toFixed(2));
+        netTaxableValue = Number((lineTotal * 100 / (100 + gstRate)).toFixed(2));
+        gstAmount = Number((lineTotal - netTaxableValue).toFixed(2));
+      } else {
+        netTaxableValue = Number(netGrossValue.toFixed(2));
+        gstAmount = Number((netTaxableValue * gstRate / 100).toFixed(2));
+        lineTotal = Number((netTaxableValue + gstAmount).toFixed(2));
+      }
+      totalGst += gstAmount;
+    } else {
+      netTaxableValue = Number(netGrossValue.toFixed(2));
+      gstAmount = 0;
+      lineTotal = netTaxableValue;
+    }
+
+    taxableSubtotal += netTaxableValue;
+
+    return {
+      ...item,
+      salePrice,
+      itemSubtotal,
+      netTaxableValue,
+      hasGst,
+      gstRate: hasGst ? gstRate : 0,
+      gstAmount,
+      lineTotal,
+    };
+  });
+
+  const isTelangana = !business?.state || business.state.toLowerCase().includes("telangana") || business.state.toLowerCase().includes("ts");
+  const cgstAmount = isTelangana ? totalGst / 2 : 0;
+  const sgstAmount = isTelangana ? totalGst / 2 : 0;
+  const igstAmount = !isTelangana ? totalGst : 0;
+
+  const grandTotal = Math.max(0, taxableSubtotal + totalGst);
   const balanceDue = Math.max(0, grandTotal - (amountPaid ? Number(amountPaid) : grandTotal));
 
   const categories = ["ALL", ...Array.from(new Set(products.map((p) => p.category || "General")))];
@@ -771,7 +840,7 @@ function BillingContent() {
         customer_name: customerName,
         payment_method: paymentMethod,
         subtotal: subtotal.toFixed(2),
-        tax: taxAmount.toFixed(2),
+        tax: totalGst.toFixed(2),
         discount: discount.toFixed(2),
         grand_total: grandTotal.toFixed(2),
         amount_paid: paidNum.toFixed(2),
@@ -1029,20 +1098,6 @@ function BillingContent() {
 
             <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100 flex-wrap gap-2">
               <span>Selected: <strong className="text-slate-900 font-extrabold">{customerName}</strong></span>
-              {/* GST Billing Toggle */}
-              <div className="flex items-center gap-1.5">
-                <Building className="w-3.5 h-3.5 text-blue-600" />
-                <span className="text-[11px] font-bold text-slate-700">GST Billing</span>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={gstEnabled}
-                    onChange={(e) => setGstEnabled(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-7 h-4 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-blue-600"></div>
-                </label>
-              </div>
             </div>
           </div>
 
@@ -1236,36 +1291,45 @@ function BillingContent() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
+                <table className="w-full table-fixed text-left border-collapse text-[10px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-slate-400 uppercase tracking-wider font-black text-[10px]">
-                      <th className="p-3">Product Name</th>
-                      <th className="p-3">MRP</th>
-                      <th className="p-3">Sale Price</th>
-                      <th className="p-3">Discount</th>
-                      <th className="p-3">Quantity</th>
-                      <th className="p-3 text-right">Amount</th>
-                      <th className="p-3 text-center">Actions</th>
+                      <th className="px-1.5 py-2">Product Name</th>
+                      <th className="px-1.5 py-2">MRP</th>
+                      <th className="px-1.5 py-2">Sale Price</th>
+                      <th className="px-1.5 py-2">Discount</th>
+                      <th className="px-1.5 py-2">Quantity</th>
+                      <th className="px-1.5 py-2">GST %</th>
+                      <th className="px-1.5 py-2">GST Amount (₹)</th>
+                      <th className="px-1.5 py-2">{isTelangana ? "CGST (₹)" : "IGST (₹)"}</th>
+                      <th className="px-1.5 py-2">{isTelangana ? "SGST (₹)" : "—"}</th>
+                      <th className="px-1.5 py-2 text-right">Amount</th>
+                      <th className="px-1.5 py-2 text-center">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {cart.map((item) => {
+                    {evaluatedCartItems.map((item) => {
                       const mrp = Number(item.product.mrp || item.product.selling_price || 0);
-                      const salePrice = item.customPrice !== undefined ? item.customPrice : Number(item.product.selling_price || 0);
+                      const salePrice = item.salePrice;
                       const unitDisc = Math.max(0, mrp - salePrice);
-                      const lineTotal = salePrice * item.quantity;
+                      const lineTotal = item.lineTotal;
                       const dType = String(item.product.discount_type || "none").toLowerCase().trim();
                       const dVal = Number(item.product.discount_value || 0);
+                      const gstRate = item.gstRate;
+                      const gstAmount = item.gstAmount;
 
                       return (
                         <tr key={item.product.id} className="hover:bg-slate-50/80">
-                          <td className="p-3">
+                          <td className="px-1.5 py-2">
                             <span className="font-extrabold text-slate-900 block">{item.product.name}</span>
-                            <span className="text-[10px] text-slate-400">{item.product.unit || "pc"}</span>
+                            <span className="text-[10px] text-slate-400">
+                              {item.product.hsn_code ? `HSN: ${item.product.hsn_code} • ` : ""}
+                              {item.product.unit || "pc"}
+                            </span>
                           </td>
-                          <td className="p-3 font-mono text-slate-700 font-bold">{formatCurrency(mrp)}</td>
-                          <td className="p-3 font-bold text-emerald-600">{formatCurrency(salePrice)}</td>
-                          <td className="p-3">
+                          <td className="px-1.5 py-2 font-mono text-slate-700 font-bold">{formatCurrency(mrp)}</td>
+                          <td className="px-1.5 py-2 font-bold text-emerald-600">{formatCurrency(salePrice)}</td>
+                          <td className="px-1.5 py-2">
                             {dType !== 'none' && dVal > 0 ? (
                               <span className="px-2 py-0.5 bg-rose-100 text-rose-700 font-black rounded-md text-[10px]">
                                 {dType === 'percentage' ? `${dVal}% OFF` : `${formatCurrency(dVal)} OFF`}
@@ -1278,7 +1342,7 @@ function BillingContent() {
                               <span className="text-slate-400 text-[11px]">No Discount</span>
                             )}
                           </td>
-                          <td className="p-3">
+                          <td className="px-1.5 py-2">
                             <div className="flex items-center border border-slate-200 rounded-xl overflow-hidden bg-slate-50 w-fit">
                               <button
                                 type="button"
@@ -1297,8 +1361,12 @@ function BillingContent() {
                               </button>
                             </div>
                           </td>
-                          <td className="p-3 font-black text-slate-900 text-right">{formatCurrency(lineTotal)}</td>
-                          <td className="p-3 text-center space-x-1">
+                          <td className="px-1.5 py-2 font-bold text-slate-700">{item.hasGst ? `${item.gstRate}%` : "—"}</td>
+                          <td className="px-1.5 py-2 font-bold text-indigo-600">{item.hasGst ? formatCurrency(item.gstAmount) : "—"}</td>
+                          <td className="px-1.5 py-2 font-semibold text-slate-700">{item.hasGst ? formatCurrency(isTelangana ? Math.round(item.gstAmount / 2 * 100) / 100 : item.gstAmount) : "—"}</td>
+                          <td className="px-1.5 py-2 font-semibold text-slate-700">{item.hasGst && isTelangana ? formatCurrency(item.gstAmount - Math.round(item.gstAmount / 2 * 100) / 100) : "—"}</td>
+                          <td className="px-1.5 py-2 font-black text-slate-900 text-right">{formatCurrency(lineTotal)}</td>
+                          <td className="px-1.5 py-2 text-center space-x-1">
                             <button
                               type="button"
                               onClick={() => {
@@ -1358,10 +1426,32 @@ function BillingContent() {
                 <span>Sale Price Subtotal:</span>
                 <span>{formatCurrency(subtotal)}</span>
               </div>
-              {gstEnabled && (
-                <div className="flex justify-between">
-                  <span>GST ({taxRate}%):</span>
-                  <span className="font-bold text-slate-900">{formatCurrency(taxAmount)}</span>
+              <div className="flex justify-between text-slate-600">
+                <span>Taxable Subtotal:</span>
+                <span>{formatCurrency(taxableSubtotal)}</span>
+              </div>
+              {totalGst > 0 && isTelangana && (
+                <>
+                  <div className="flex justify-between text-slate-600 pl-2">
+                    <span>CGST:</span>
+                    <span>{formatCurrency(cgstAmount)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600 pl-2">
+                    <span>SGST:</span>
+                    <span>{formatCurrency(sgstAmount)}</span>
+                  </div>
+                </>
+              )}
+              {totalGst > 0 && !isTelangana && (
+                <div className="flex justify-between text-slate-600 pl-2">
+                  <span>IGST:</span>
+                  <span>{formatCurrency(igstAmount)}</span>
+                </div>
+              )}
+              {totalGst > 0 && (
+                <div className="flex justify-between font-bold text-indigo-700 border-t pt-1">
+                  <span>Total GST:</span>
+                  <span>{formatCurrency(totalGst)}</span>
                 </div>
               )}
               <div className="flex justify-between items-center">
