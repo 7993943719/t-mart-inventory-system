@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { SharedDashboardLayout } from "@/components/layout/SharedDashboardLayout";
 import { createClient } from "@/lib/supabase/client";
-import { createStaffMember, updateStaffPermissions } from "./actions";
+import { createStaffMember, updateStaffPermissions, getBusinessStaffMembers, deleteStaffMember, saveStaffAttendance, saveStaffSalary } from "./actions";
 import {
   Users,
   Plus,
@@ -19,6 +19,8 @@ import {
   Sliders,
   Loader2,
   KeyRound,
+  Trash2,
+  AlertCircle,
 } from "lucide-react";
 
 const roleMap = {
@@ -67,6 +69,7 @@ export default function StaffPage() {
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [disableModalOpen, setDisableModalOpen] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
   const [selectedStaff, setSelectedStaff] = useState<any | null>(null);
 
@@ -86,6 +89,7 @@ export default function StaffPage() {
   const [successMsg, setSuccessMsg] = useState("");
 
   const [business, setBusiness] = useState<any>(null);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [currentUserName, setCurrentUserName] = useState("Admin");
   const [currentUserRole, setCurrentUserRole] = useState("OWNER");
 
@@ -101,6 +105,7 @@ export default function StaffPage() {
         setLoading(false);
         return;
       }
+      setCurrentUserId(user.id);
 
       const { data: memberships, error: memErr } = await supabase
         .from("business_members")
@@ -110,19 +115,6 @@ export default function StaffPage() {
       if (memErr) {
         console.error("Error fetching memberships:", memErr);
       }
-
-      if (memberships && memberships.length > 0) {
-        setBusiness(memberships[0].businesses);
-        setCurrentUserRole(memberships[0].role || "owner");
-      }
-
-      const { data: prof } = await supabase
-        .from("profiles")
-        .select("full_name")
-        .eq("id", user.id)
-        .single();
-
-      if (prof?.full_name) setCurrentUserName(prof.full_name);
 
       let bizId = memberships?.[0]?.business_id || memberships?.[0]?.businesses?.id;
 
@@ -137,45 +129,28 @@ export default function StaffPage() {
         }
       }
 
+      if (memberships && memberships.length > 0) {
+        const matchingMem = memberships.find((m) => m.business_id === bizId) || memberships[0];
+        setBusiness(matchingMem.businesses);
+        setCurrentUserRole(matchingMem.role || "owner");
+      }
+
+      const { data: prof } = await supabase
+        .from("profiles")
+        .select("full_name")
+        .eq("id", user.id)
+        .single();
+
+      if (prof?.full_name) setCurrentUserName(prof.full_name);
+
       if (!bizId) {
         setLoading(false);
         return;
       }
 
-      const { data: members, error } = await supabase
-        .from("business_members")
-        .select("id, business_id, user_id, role, created_at, status, permissions")
-        .eq("business_id", bizId)
-        .order("created_at", { ascending: false });
-
-      if (error) {
-        console.error("Error fetching staff:", error);
-        setErrorMsg(`Error fetching staff: ${error.message}`);
-        setStaffList([]);
-      } else if (members && members.length > 0) {
-        const userIds = members.map((m) => m.user_id).filter(Boolean);
-        const { data: profilesData } = await supabase
-          .from("profiles")
-          .select("*")
-          .in("id", userIds);
-
-        const profileMap = new Map();
-        (profilesData || []).forEach((p) => {
-          profileMap.set(p.id, p);
-        });
-
-        const enrichedStaff = members.map((m) => {
-          const profRec = profileMap.get(m.user_id);
-          return {
-            ...m,
-            profiles: profRec || { full_name: "Team Member", email: "" },
-          };
-        });
-
-        setStaffList(enrichedStaff);
-      } else {
-        setStaffList([]);
-      }
+      // Secure server-side staff retrieval bypassing client RLS restrictions
+      const staffMembers = await getBusinessStaffMembers(bizId);
+      setStaffList(staffMembers || []);
     } catch (err: any) {
       console.error("Failed to load staff data", err);
       setErrorMsg(`Failed to load staff data: ${err.message}`);
@@ -189,7 +164,7 @@ export default function StaffPage() {
   }, [supabase]);
 
   const totalStaff = staffList.length;
-  const activeStaff = staffList.filter((m) => m.status !== "Inactive").length;
+  const activeStaff = staffList.filter((m) => m.status !== "Inactive" && m.profiles?.is_active !== false).length;
   const adminCount = staffList.filter((m) => (m.role || "").toLowerCase() === "admin").length;
   const billingCount = staffList.filter((m) => (m.role || "").toLowerCase() === "billing").length;
   const stockKeeperCount = staffList.filter((m) => (m.role || "").toLowerCase() === "stockkeeper").length;
@@ -198,7 +173,8 @@ export default function StaffPage() {
 
   const filteredStaff = staffList.filter((m) => {
     const name = m.profiles?.full_name || "Team Member";
-    const matchesSearch = !searchQuery.trim() || name.toLowerCase().includes(searchQuery.toLowerCase()) || (m.profiles?.email || "").toLowerCase().includes(searchQuery.toLowerCase());
+    const emailStr = m.profiles?.email || "";
+    const matchesSearch = !searchQuery.trim() || name.toLowerCase().includes(searchQuery.toLowerCase()) || emailStr.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesRole = roleFilter === "ALL" || (m.role || "").toLowerCase() === roleFilter.toLowerCase();
     const matchesStatus = statusFilter === "ALL" || (statusFilter === "ACTIVE" ? (m.status ? m.status !== "Inactive" : true) : m.status === "Inactive");
     return matchesSearch && matchesRole && matchesStatus;
@@ -206,8 +182,8 @@ export default function StaffPage() {
 
   const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !email.trim() || !password || !role) {
-      setErrorMsg("All fields are required.");
+    if (!business?.id || !fullName.trim() || !email.trim() || !password || !role) {
+      setErrorMsg("All required fields must be provided.");
       return;
     }
     if (password.length < 6) {
@@ -221,8 +197,10 @@ export default function StaffPage() {
 
     try {
       const res = await createStaffMember({
+        businessId: business.id,
         fullName: fullName.trim(),
         email: email.trim(),
+        phone: phone.trim() || undefined,
         password,
         role,
       });
@@ -242,70 +220,6 @@ export default function StaffPage() {
     } catch (err: any) {
       console.error("Create staff error:", err);
       setErrorMsg(err.message || "Failed to create staff member");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleEditStaff = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedStaff) return;
-    if ((selectedStaff.role || "").toLowerCase() === "owner") {
-      setErrorMsg("Cannot change the role of the Owner.");
-      setEditModalOpen(false);
-      return;
-    }
-
-    setSubmitting(true);
-    setErrorMsg("");
-    setSuccessMsg("");
-
-    try {
-      const dbRole = roleMap[role as keyof typeof roleMap] || "staff";
-      const { error: updateErr } = await supabase
-        .from("business_members")
-        .update({ role: dbRole })
-        .eq("id", selectedStaff.id);
-
-      if (updateErr) throw new Error(updateErr.message);
-
-      setSuccessMsg("Staff member updated successfully!");
-      setEditModalOpen(false);
-      await loadStaff();
-      setTimeout(() => setSuccessMsg(""), 4000);
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to update staff");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDisableStaff = async () => {
-    if (!selectedStaff) return;
-    if ((selectedStaff.role || "").toLowerCase() === "owner") {
-      setErrorMsg("Cannot disable or delete the Owner.");
-      setDisableModalOpen(false);
-      return;
-    }
-
-    setSubmitting(true);
-    setErrorMsg("");
-    setSuccessMsg("");
-
-    try {
-      const { error: disErr } = await supabase
-        .from("business_members")
-        .update({ status: "Inactive" })
-        .eq("id", selectedStaff.id);
-
-      if (disErr) throw new Error(disErr.message);
-
-      setSuccessMsg("Staff member disabled successfully.");
-      setDisableModalOpen(false);
-      await loadStaff();
-      setTimeout(() => setSuccessMsg(""), 4000);
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to disable user");
     } finally {
       setSubmitting(false);
     }
@@ -335,6 +249,42 @@ export default function StaffPage() {
       setErrorMsg(err.message || "Failed to update staff permissions.");
     } finally {
       setSavingPermissions(false);
+    }
+  };
+
+  const handleDeleteStaff = async () => {
+    if (!selectedStaff || !business?.id) return;
+
+    // Owner Protection
+    const isBusinessOwner = business.owner_id === selectedStaff.user_id;
+    const isSelf = currentUserId === selectedStaff.user_id;
+    if (isBusinessOwner || isSelf) {
+      setErrorMsg("Cannot delete the business owner or your own account.");
+      setDeleteModalOpen(false);
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMsg("");
+    setSuccessMsg("");
+
+    try {
+      const res = await deleteStaffMember({
+        businessMemberId: selectedStaff.id,
+        businessId: business.id,
+      });
+
+      if (res && res.success) {
+        setSuccessMsg(res.message || "Staff member removed successfully.");
+        setDeleteModalOpen(false);
+        setSelectedStaff(null);
+        await loadStaff();
+        setTimeout(() => setSuccessMsg(""), 4000);
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to remove staff member.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -497,107 +447,108 @@ export default function StaffPage() {
             </div>
           </div>
 
-          {/* STAFF CARDS GRID (Simplified: No internal UUIDs shown) */}
+          {/* STAFF CARDS GRID */}
           {loading ? (
-            <div className="p-12 text-center text-xs text-slate-400">Loading staff directory...</div>
+            <div className="p-12 text-center text-slate-400">
+              <Loader2 className="w-8 h-8 animate-spin mx-auto mb-2 text-blue-600" />
+              Loading staff directory...
+            </div>
           ) : filteredStaff.length === 0 ? (
-            <div className="bg-white rounded-3xl border border-dashed border-slate-200 p-12 text-center space-y-3 shadow-xs">
+            <div className="bg-white p-12 text-center rounded-3xl border border-slate-200/80 shadow-xs space-y-3">
               <Users className="w-12 h-12 text-slate-300 mx-auto" />
-              <h3 className="text-sm font-bold text-slate-800">No staff members found</h3>
-              <p className="text-xs text-slate-400">Add staff members to grant them access.</p>
-              {isAdminOrOwner && (
-                <button
-                  onClick={() => setAddModalOpen(true)}
-                  className="px-4 py-2.5 bg-blue-600 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer min-h-[44px]"
-                >
-                  + Add Staff
-                </button>
-              )}
+              <p className="text-sm font-bold text-slate-700">No staff members found</p>
+              <p className="text-xs text-slate-400">Add staff members to collaborate on billing and inventory.</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {filteredStaff.map((m) => {
-                const memberName = m.profiles?.full_name || "Team Member";
-                const memberEmail = m.profiles?.email || "N/A";
-                const isActive = m.status !== "Inactive";
-                const isTargetOwner = (m.role || "").toLowerCase() === "owner" || m.user_id === business?.owner_id;
-                const isOwner = isTargetOwner;
-                const currentPerms: string[] = isTargetOwner
-                  ? availableModules.map((mod) => mod.id)
-                  : (m.permissions || []);
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredStaff.map((member) => {
+                const name = member.profiles?.full_name || "Team Member";
+                const emailStr = member.profiles?.email || "No email";
+                const phoneStr = member.profiles?.phone || "No mobile";
+                const roleName = reverseRoleMap[(member.role || "").toLowerCase()] || member.role || "Staff";
+                const isActive = member.status !== "Inactive" && member.profiles?.is_active !== false;
+                const isOwnerAccount = business?.owner_id === member.user_id;
+                const isSelfAccount = currentUserId === member.user_id;
+                const canDelete = isAdminOrOwner && !isOwnerAccount && !isSelfAccount;
 
                 return (
-                  <div key={m.id} className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4 hover:shadow-md transition flex flex-col justify-between">
-                    <div className="space-y-4">
+                  <div key={member.id} className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-4 flex flex-col justify-between">
+                    <div className="space-y-3">
                       <div className="flex justify-between items-start">
                         <div className="flex items-center gap-3">
-                          <div className="w-11 h-11 rounded-2xl bg-indigo-600/10 text-indigo-600 flex items-center justify-center font-black text-base border border-indigo-500/20 shadow-xs">
-                            {memberName.charAt(0).toUpperCase()}
+                          <div className="w-10 h-10 rounded-2xl bg-blue-100 text-blue-700 font-black flex items-center justify-center text-sm">
+                            {name.charAt(0).toUpperCase()}
                           </div>
                           <div>
-                            <h4 className="font-extrabold text-slate-900 text-sm">{memberName}</h4>
-                            <p className="text-[11px] text-slate-400 font-medium">{memberEmail}</p>
+                            <h4 className="font-extrabold text-slate-900 text-sm">{name}</h4>
+                            <span className="inline-block mt-0.5 px-2 py-0.5 bg-blue-50 text-blue-700 font-extrabold rounded-md text-[10px]">
+                              {roleName}
+                            </span>
                           </div>
                         </div>
-                        <span className={`px-2.5 py-1 text-[10px] font-black uppercase rounded-full ${isActive ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"}`}>
+
+                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                          isActive ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"
+                        }`}>
                           {isActive ? "Active" : "Inactive"}
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-100 text-xs">
-                        <div>
-                          <span className="text-slate-400 text-[10px] uppercase font-bold block">Designation / Role</span>
-                          <span className="font-extrabold text-indigo-600 uppercase">{m.role}</span>
+                      <div className="space-y-1.5 text-xs text-slate-600 pt-2 border-t border-slate-100">
+                        <div className="flex items-center gap-2">
+                          <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span className="truncate">{emailStr}</span>
                         </div>
-                        <div>
-                          <span className="text-slate-400 text-[10px] uppercase font-bold block">Permitted Modules</span>
-                          <span className="font-bold text-slate-700">{isTargetOwner ? "All Modules (Full Access)" : `${currentPerms.length} enabled`}</span>
+                        <div className="flex items-center gap-2">
+                          <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span>{phoneStr}</span>
+                        </div>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-100">
+                        <p className="text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5">Permissions ({ (member.permissions || []).length } Modules)</p>
+                        <div className="flex flex-wrap gap-1">
+                          {(member.permissions || []).map((p: string) => {
+                            const modObj = availableModules.find((am) => am.id === p);
+                            return (
+                              <span key={p} className="px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded text-[10px] font-bold">
+                                {modObj?.label || p}
+                              </span>
+                            );
+                          })}
                         </div>
                       </div>
                     </div>
 
-                    {isAdminOrOwner && (
-                      <div className="flex justify-between items-center pt-3 border-t border-slate-100">
+                    <div className="flex items-center gap-2 pt-3 border-t border-slate-100">
+                      {isAdminOrOwner && !isOwnerAccount && (
                         <button
+                          type="button"
                           onClick={() => {
-                            setSelectedStaff(m);
-                            setStaffPermissions(currentPerms);
+                            setSelectedStaff(member);
+                            setStaffPermissions(member.permissions || []);
                             setPermissionsModalOpen(true);
                           }}
-                          className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold rounded-xl text-xs transition cursor-pointer flex items-center gap-1.5"
+                          className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer"
                         >
                           <Sliders className="w-3.5 h-3.5" /> Permissions
                         </button>
+                      )}
 
-                        {!isOwner ? (
-                          <div className="flex gap-1.5 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedStaff(m);
-                                setRole(reverseRoleMap[(m.role || "").toLowerCase()] || "Admin");
-                                setEditModalOpen(true);
-                              }}
-                              className="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 font-extrabold rounded-xl text-xs transition cursor-pointer"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedStaff(m);
-                                setDisableModalOpen(true);
-                              }}
-                              className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold rounded-xl text-xs transition cursor-pointer"
-                            >
-                              Disable
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400 italic text-xs">Protected Owner</span>
-                        )}
-                      </div>
-                    )}
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedStaff(member);
+                            setDeleteModalOpen(true);
+                          }}
+                          className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl transition cursor-pointer"
+                          title="Permanently remove staff member"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -607,81 +558,95 @@ export default function StaffPage() {
       )}
 
       {/* ADD STAFF MODAL */}
-      {addModalOpen && isAdminOrOwner && (
+      {addModalOpen && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-[calc(100%-24px)] p-6 sm:p-8 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] overflow-y-auto text-xs">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in duration-200">
             <div className="flex justify-between items-center border-b pb-3">
-              <h3 className="text-base font-black text-slate-900">Add Staff Member</h3>
-              <button onClick={() => setAddModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X className="w-5 h-5" /></button>
+              <h3 className="text-base font-black text-slate-900">Add New Team Member</h3>
+              <button onClick={() => setAddModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
             <form onSubmit={handleAddStaff} className="space-y-4">
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Full Name</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Full Name *</label>
                 <input
                   type="text"
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-semibold outline-none focus:border-blue-600 h-11"
-                  placeholder="Jane Smith"
+                  placeholder="e.g. Rajesh Kumar"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold outline-none focus:border-blue-600"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Email Address</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Email Address *</label>
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-semibold outline-none focus:border-blue-600 h-11"
-                  placeholder="jane@tmart.com"
+                  placeholder="e.g. rajesh@tweb.com"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold outline-none focus:border-blue-600"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Temporary Password</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Mobile Number (Optional)</label>
+                <input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="e.g. 9876543210"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Temporary Password *</label>
                 <input
                   type="password"
                   required
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-semibold outline-none focus:border-blue-600 h-11"
-                  placeholder="••••••••"
+                  placeholder="At least 6 characters"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold outline-none focus:border-blue-600"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Designation / Role</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Role *</label>
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-semibold outline-none focus:border-blue-600 h-11 cursor-pointer bg-white"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold outline-none focus:border-blue-600 cursor-pointer"
                 >
                   <option value="Admin">Admin</option>
                   <option value="Billing">Billing</option>
                   <option value="Stock Keeper">Stock Keeper</option>
                   <option value="Delivery">Delivery</option>
                   <option value="Staff">Staff</option>
+                  <option value="Manager">Manager</option>
                 </select>
               </div>
 
-              <div className="flex gap-2 pt-2 border-t">
+              <div className="flex gap-3 pt-3">
                 <button
                   type="button"
                   onClick={() => setAddModalOpen(false)}
-                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer min-h-[44px]"
+                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-2xl text-xs"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-black rounded-xl shadow-md cursor-pointer min-h-[44px] flex items-center justify-center gap-1.5"
+                  className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white font-black rounded-2xl text-xs shadow-md flex items-center justify-center gap-2"
                 >
-                  {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : "Create Staff Member"}
+                  {submitting && <Loader2 className="w-4 h-4 animate-spin" />} Save Staff
                 </button>
               </div>
             </form>
@@ -689,159 +654,91 @@ export default function StaffPage() {
         </div>
       )}
 
-      {/* EDIT STAFF ROLE MODAL */}
-      {editModalOpen && selectedStaff && isAdminOrOwner && (
+      {/* PERMISSIONS MODAL */}
+      {permissionsModalOpen && selectedStaff && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-[calc(100%-24px)] p-6 sm:p-8 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] overflow-y-auto text-xs text-slate-900">
-            <div className="flex justify-between items-center border-b pb-3">
-              <h3 className="text-base font-black text-slate-900">Edit Staff Role</h3>
-              <button onClick={() => setEditModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X className="w-5 h-5" /></button>
-            </div>
-
-            <form onSubmit={handleEditStaff} className="space-y-4">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Designation / Role</label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-semibold outline-none focus:border-blue-600 h-11 cursor-pointer bg-white"
-                >
-                  <option value="Admin">Admin</option>
-                  <option value="Billing">Billing</option>
-                  <option value="Stock Keeper">Stock Keeper</option>
-                  <option value="Delivery">Delivery</option>
-                  <option value="Staff">Staff</option>
-                </select>
-              </div>
-
-              <div className="flex gap-2 pt-2 border-t">
-                <button
-                  type="button"
-                  onClick={() => setEditModalOpen(false)}
-                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer min-h-[44px]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-black rounded-xl shadow-md cursor-pointer min-h-[44px] flex items-center justify-center gap-1.5"
-                >
-                  {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save Changes"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* PER-STAFF MODULE PERMISSIONS MODAL */}
-      {permissionsModalOpen && selectedStaff && isAdminOrOwner && (() => {
-        const isSelectedOwner = (selectedStaff.role || "").toLowerCase() === "owner" || selectedStaff.user_id === business?.owner_id;
-        return (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-[calc(100%-24px)] p-6 sm:p-8 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] overflow-y-auto text-xs text-slate-900">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in duration-200">
             <div className="flex justify-between items-center border-b pb-3">
               <div>
-                <h3 className="text-base font-black text-slate-900">Module Permissions</h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">{selectedStaff.profiles?.full_name || "Staff Member"}</p>
+                <h3 className="text-base font-black text-slate-900">Manage Permissions</h3>
+                <p className="text-[11px] text-slate-400">Configure module access for {selectedStaff.profiles?.full_name}</p>
               </div>
-              <button onClick={() => setPermissionsModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer"><X className="w-5 h-5" /></button>
+              <button onClick={() => setPermissionsModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
-            <form onSubmit={handleSavePermissions} className="space-y-4">
-              <p className="text-xs text-slate-500 font-medium">
-                {isSelectedOwner
-                  ? "Business Owner permissions are read-only because full access is granted by default:"
-                  : "Select the modules this staff member is permitted to access:"}
-              </p>
-
-              {isSelectedOwner && (
-                <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-[11px] font-semibold text-indigo-900 leading-relaxed">
-                  💡 Business Owner automatically has full access to all business modules and settings.
-                </div>
-              )}
-
-              <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
-                {availableModules.map((mod) => {
-                  const isChecked = isSelectedOwner || staffPermissions.includes(mod.id);
-                  return (
-                    <div
-                      key={mod.id}
-                      onClick={() => {
-                        if (isSelectedOwner) return;
-                        if (isChecked) {
-                          setStaffPermissions(staffPermissions.filter((p) => p !== mod.id));
-                        } else {
+            <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
+              {availableModules.map((mod) => {
+                const isChecked = staffPermissions.includes(mod.id);
+                return (
+                  <label key={mod.id} className="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100 rounded-2xl cursor-pointer transition">
+                    <span className="text-xs font-bold text-slate-800">{mod.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={(e) => {
+                        if (e.target.checked) {
                           setStaffPermissions([...staffPermissions, mod.id]);
+                        } else {
+                          setStaffPermissions(staffPermissions.filter((p) => p !== mod.id));
                         }
                       }}
-                      className={`p-3 rounded-xl border flex items-center justify-between transition ${
-                        isSelectedOwner
-                          ? "bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed font-bold"
-                          : isChecked
-                          ? "bg-indigo-50 border-indigo-300 text-indigo-900 font-bold cursor-pointer"
-                          : "bg-slate-50 border-slate-200 text-slate-700 cursor-pointer"
-                      }`}
-                    >
-                      <span className="text-xs">{mod.label}</span>
-                      <div className={`w-4 h-4 rounded flex items-center justify-center border ${isChecked ? "bg-indigo-600 border-indigo-600 text-white" : "border-slate-300 bg-white"}`}>
-                        {isChecked && <Check className="w-3 h-3" />}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="flex gap-2 pt-2 border-t">
-                <button
-                  type="button"
-                  onClick={() => setPermissionsModalOpen(false)}
-                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer min-h-[44px]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSelectedOwner || savingPermissions}
-                  className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-black rounded-xl shadow-md cursor-pointer min-h-[44px] flex items-center justify-center gap-1.5"
-                >
-                  {savingPermissions ? <Loader2 className="w-4 h-4 animate-spin" /> : isSelectedOwner ? "Full Access Automatic" : "Save Permissions"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-        );
-      })()}
-
-      {/* DISABLE STAFF MODAL */}
-      {disableModalOpen && selectedStaff && isAdminOrOwner && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-sm w-[calc(100%-24px)] p-6 shadow-2xl border border-slate-200 space-y-4 text-xs text-slate-900 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
-              <UserX className="w-6 h-6" />
+                      className="w-4 h-4 accent-blue-600 rounded cursor-pointer"
+                    />
+                  </label>
+                );
+              })}
             </div>
-            <h3 className="text-base font-black text-slate-900">Disable Staff Member?</h3>
-            <p className="text-xs text-slate-500">
-              This will disable access for <strong className="text-slate-800">{selectedStaff.profiles?.full_name || "this user"}</strong>.
-            </p>
 
-            <div className="flex gap-2 pt-2">
+            <div className="flex gap-3 pt-3 border-t">
               <button
                 type="button"
-                onClick={() => setDisableModalOpen(false)}
-                className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer min-h-[44px]"
+                onClick={() => setPermissionsModalOpen(false)}
+                className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-2xl text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingPermissions}
+                onClick={handleSavePermissions}
+                className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white font-black rounded-2xl text-xs shadow-md flex items-center justify-center gap-2"
+              >
+                {savingPermissions && <Loader2 className="w-4 h-4 animate-spin" />} Save Permissions
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE CONFIRMATION MODAL */}
+      {deleteModalOpen && selectedStaff && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center animate-in fade-in zoom-in duration-200">
+            <div className="w-12 h-12 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mx-auto">
+              <AlertCircle className="w-6 h-6" />
+            </div>
+            <h3 className="text-base font-black text-slate-900">Remove Staff Member</h3>
+            <p className="text-xs text-slate-600 font-medium">
+              Are you sure you want to permanently remove <strong className="text-slate-900">{selectedStaff.profiles?.full_name}</strong> ({selectedStaff.profiles?.email}) from this business? This action cannot be undone.
+            </p>
+
+            <div className="flex gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteModalOpen(false)}
+                className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-2xl text-xs"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 disabled={submitting}
-                onClick={handleDisableStaff}
-                className="flex-1 py-3 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-xl shadow-md cursor-pointer min-h-[44px] flex items-center justify-center gap-1.5"
+                onClick={handleDeleteStaff}
+                className="flex-1 py-3 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-2xl text-xs shadow-md flex items-center justify-center gap-2"
               >
-                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : "Disable"}
+                {submitting && <Loader2 className="w-4 h-4 animate-spin" />} Remove
               </button>
             </div>
           </div>
