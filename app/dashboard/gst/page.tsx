@@ -48,6 +48,7 @@ export default function GstDashboardPage() {
   const [salesList, setSalesList] = useState<any[]>([]);
   const [saleItemsList, setSaleItemsList] = useState<any[]>([]);
   const [purchaseBillsList, setPurchaseBillsList] = useState<any[]>([]);
+  const [productsList, setProductsList] = useState<any[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -123,22 +124,22 @@ export default function GstDashboardPage() {
           return;
         }
 
-        // Fetch Sales, Sale Items, and Purchase Bills for this business
-        const [salesRes, itemsRes, purchaseRes] = await Promise.all([
+        // Fetch Sales, Purchase Bills, and Products for this business
+        const [salesRes, purchaseRes, productsRes] = await Promise.all([
           supabase
             .from("sales")
             .select("*")
             .eq("business_id", bizId)
             .order("created_at", { ascending: false }),
           supabase
-            .from("sale_items")
-            .select("*")
-            .order("created_at", { ascending: false }),
-          supabase
             .from("purchase_bills")
             .select("*")
             .eq("business_id", bizId)
             .order("invoice_date", { ascending: false }),
+          supabase
+            .from("products")
+            .select("id, gst_percentage, gst_calculation_type, gst_tax_category")
+            .eq("business_id", bizId),
         ]);
 
         if (salesRes.error) throw salesRes.error;
@@ -148,8 +149,16 @@ export default function GstDashboardPage() {
         const saleIds = bizSales.map((s: any) => s.id);
 
         let bizSaleItems: any[] = [];
-        if (saleIds.length > 0 && itemsRes.data) {
-          bizSaleItems = itemsRes.data.filter((i: any) => saleIds.includes(i.sale_id));
+        if (saleIds.length > 0) {
+          const chunks = [];
+          for (let i = 0; i < saleIds.length; i += 200) {
+            chunks.push(saleIds.slice(i, i + 200));
+          }
+          const itemPromises = chunks.map(chunk =>
+            supabase.from("sale_items").select("*").in("sale_id", chunk)
+          );
+          const itemResults = await Promise.all(itemPromises);
+          bizSaleItems = itemResults.flatMap(res => res.data || []);
         }
 
         if (!active) return;
@@ -157,6 +166,7 @@ export default function GstDashboardPage() {
         setSalesList(bizSales);
         setSaleItemsList(bizSaleItems);
         setPurchaseBillsList(purchaseRes.data || []);
+        setProductsList(productsRes.data || []);
 
       } catch (err: any) {
         console.error("Error loading GST Dashboard data:", err);
@@ -173,6 +183,8 @@ export default function GstDashboardPage() {
     };
   }, [supabase, router]);
 
+  const productMap = useMemo(() => new Map(productsList.map(p => [p.id, p])), [productsList]);
+
   // Date Filtering Logic
   const filteredSales = useMemo(() => {
     const now = new Date();
@@ -180,7 +192,7 @@ export default function GstDashboardPage() {
 
     const getFY = (date: Date) => {
       const year = date.getFullYear();
-      const month = date.getMonth(); // 0-indexed (0 = Jan, 3 = Apr)
+      const month = date.getMonth();
       return month >= 3 ? `${year}-${year + 1}` : `${year - 1}-${year}`;
     };
 
@@ -238,7 +250,7 @@ export default function GstDashboardPage() {
     });
   }, [purchaseBillsList, datePreset, customStart, customEnd]);
 
-  // Compute Sales GST Totals (Output GST)
+  // Compute Sales GST Totals (Output GST) combining header, items, and product catalog fallbacks
   const salesGstSummary = useMemo(() => {
     let taxableSalesVal = 0;
     let cgstOut = 0;
@@ -248,48 +260,73 @@ export default function GstDashboardPage() {
     let missingGstCount = 0;
 
     filteredSales.forEach((sale) => {
-      const items = saleItemsList.filter((i) => i.sale_id === sale.id);
-      let hasItemGst = false;
+      const invoiceTotal = Number(sale.total_amount || sale.total || 0);
+      const hTaxable = Number(sale.taxable_amount || 0);
+      const hCgst = Number(sale.cgst_total || 0);
+      const hSgst = Number(sale.sgst_total || 0);
+      const hIgst = Number(sale.igst_total || 0);
+      const hTotalGst = Number(sale.total_tax || (hCgst + hSgst + hIgst));
 
-      items.forEach((item) => {
-        const rate = Number(item.gst_rate);
-        if (!isNaN(rate) && rate > 0) {
-          hasItemGst = true;
-          const taxVal = Number(item.taxable_value || (Number(item.total || item.total_amount || 0) / (1 + rate / 100)));
-          const cgst = Number(item.cgst_amount || (taxVal * (rate / 200)));
-          const sgst = Number(item.sgst_amount || (taxVal * (rate / 200)));
-          const igst = Number(item.igst_amount || 0);
-          const tGst = Number(item.total_gst || (cgst + sgst + igst));
+      if (hTaxable > 0 || hTotalGst > 0) {
+        taxableSalesVal += hTaxable;
+        cgstOut += hCgst;
+        sgstOut += hSgst;
+        igstOut += hIgst;
+        totalOutputGst += hTotalGst;
+      } else {
+        const items = saleItemsList.filter((i) => i.sale_id === sale.id);
+        let hasItemSavedTax = false;
+        let itemTaxableSum = 0;
+        let itemCgstSum = 0;
+        let itemSgstSum = 0;
+        let itemIgstSum = 0;
+        let itemGstSum = 0;
 
-          taxableSalesVal += taxVal;
-          cgstOut += cgst;
-          sgstOut += sgst;
-          igstOut += igst;
-          totalOutputGst += tGst;
-        } else if (item.gst_rate === 0) {
-          hasItemGst = true;
-          taxableSalesVal += Number(item.total || item.total_amount || 0);
-        }
-      });
+        items.forEach((item) => {
+          const prod = productMap.get(item.product_id);
+          const rate = Number(item.gst_rate ?? item.gst_percentage ?? prod?.gst_percentage ?? 0);
+          const itemAmt = Number(item.total_amount || item.total || (Number(item.quantity || 1) * Number(item.selling_price || 0)));
+          const calcType = (item.gst_calculation_type || prod?.gst_calculation_type || "Exclusive").toLowerCase();
 
-      if (!hasItemGst) {
-        // Fallback to sale header if header has snapshot values
-        const hTaxable = Number(sale.taxable_amount || 0);
-        const hCgst = Number(sale.cgst_total || 0);
-        const hSgst = Number(sale.sgst_total || 0);
-        const hIgst = Number(sale.igst_total || 0);
-        const hTotalGst = Number(sale.total_tax || (hCgst + hSgst + hIgst));
+          let tVal = Number(item.taxable_value || 0);
+          let tGst = Number(item.total_gst || 0);
 
-        if (hTotalGst > 0 || hTaxable > 0) {
-          taxableSalesVal += hTaxable || Number(sale.subtotal || sale.total_amount || 0);
-          cgstOut += hCgst;
-          sgstOut += hSgst;
-          igstOut += hIgst;
-          totalOutputGst += hTotalGst;
+          if (tVal === 0 && tGst === 0 && rate > 0) {
+            if (calcType === "inclusive") {
+              tVal = itemAmt * 100 / (100 + rate);
+              tGst = itemAmt - tVal;
+            } else {
+              tVal = itemAmt;
+              tGst = tVal * rate / 100;
+            }
+          } else if (tVal === 0 && tGst === 0 && rate === 0) {
+            tVal = itemAmt;
+            tGst = 0;
+          }
+
+          const tCgst = Number(item.cgst_amount || (tGst / 2));
+          const tSgst = Number(item.sgst_amount || (tGst / 2));
+          const tIgst = Number(item.igst_amount || 0);
+
+          if (tVal > 0 || tGst > 0 || rate >= 0) {
+            hasItemSavedTax = true;
+            itemTaxableSum += tVal;
+            itemCgstSum += tCgst;
+            itemSgstSum += tSgst;
+            itemIgstSum += tIgst;
+            itemGstSum += tGst;
+          }
+        });
+
+        if (hasItemSavedTax) {
+          taxableSalesVal += itemTaxableSum;
+          cgstOut += itemCgstSum;
+          sgstOut += itemSgstSum;
+          igstOut += itemIgstSum;
+          totalOutputGst += itemGstSum;
         } else {
           missingGstCount++;
-          // Treat as unconfigured / missing GST data (never treat missing as 0%)
-          taxableSalesVal += Number(sale.total_amount || sale.total || 0);
+          taxableSalesVal += invoiceTotal;
         }
       }
     });
@@ -302,7 +339,7 @@ export default function GstDashboardPage() {
       totalOutputGst,
       missingGstCount,
     };
-  }, [filteredSales, saleItemsList]);
+  }, [filteredSales, saleItemsList, productMap]);
 
   // Compute Purchase GST Totals (Input GST)
   const purchaseGstSummary = useMemo(() => {
@@ -315,30 +352,37 @@ export default function GstDashboardPage() {
 
     filteredPurchaseBills.forEach((bill) => {
       const items = Array.isArray(bill.items) ? bill.items : [];
-      let hasBillGst = false;
+      let hasBillSavedTax = false;
+      let billTaxableSum = 0;
+      let billCgstSum = 0;
+      let billSgstSum = 0;
+      let billIgstSum = 0;
+      let billGstSum = 0;
 
       items.forEach((item: any) => {
-        const rate = Number(item.gst_rate);
-        if (!isNaN(rate) && rate > 0) {
-          hasBillGst = true;
-          const taxVal = Number(item.taxable_value || 0);
-          const cgst = Number(item.cgst_amount || 0);
-          const sgst = Number(item.sgst_amount || 0);
-          const igst = Number(item.igst_amount || 0);
-          const tGst = Number(item.total_gst || (cgst + sgst + igst));
+        const tVal = Number(item.taxable_value || 0);
+        const tCgst = Number(item.cgst_amount || 0);
+        const tSgst = Number(item.sgst_amount || 0);
+        const tIgst = Number(item.igst_amount || 0);
+        const tGst = Number(item.total_gst || (tCgst + tSgst + tIgst));
 
-          taxablePurchaseVal += taxVal;
-          cgstIn += cgst;
-          sgstIn += sgst;
-          igstIn += igst;
-          totalInputGst += tGst;
-        } else if (item.gst_rate === 0) {
-          hasBillGst = true;
-          taxablePurchaseVal += Number(item.total_amount || (Number(item.quantity || 1) * Number(item.purchase_price || 0)));
+        if (tVal > 0 || tGst > 0) {
+          hasBillSavedTax = true;
+          billTaxableSum += tVal;
+          billCgstSum += tCgst;
+          billSgstSum += tSgst;
+          billIgstSum += tIgst;
+          billGstSum += tGst;
         }
       });
 
-      if (!hasBillGst) {
+      if (hasBillSavedTax) {
+        taxablePurchaseVal += billTaxableSum;
+        cgstIn += billCgstSum;
+        sgstIn += billSgstSum;
+        igstIn += billIgstSum;
+        totalInputGst += billGstSum;
+      } else {
         missingPurchaseGstCount++;
         taxablePurchaseVal += Number(bill.total_amount || 0);
       }
@@ -364,12 +408,14 @@ export default function GstDashboardPage() {
     filteredSales.forEach((sale) => {
       const items = saleItemsList.filter((i) => i.sale_id === sale.id);
       items.forEach((item) => {
-        const hsn = item.hsn_code || "UNCONFIGURED";
+        const prod = productMap.get(item.product_id);
+        const hsn = item.hsn_code || prod?.hsn_code || "UNCONFIGURED";
         if (hsn !== "UNCONFIGURED") {
           const qty = Number(item.quantity || 1);
-          const rate = Number(item.gst_rate || 0);
-          const taxVal = Number(item.taxable_value || (Number(item.total || item.total_amount || 0) / (1 + rate / 100)));
-          const tGst = Number(item.total_gst || 0);
+          const rate = Number(item.gst_rate ?? item.gst_percentage ?? prod?.gst_percentage ?? 0);
+          const itemAmt = Number(item.total_amount || item.total || (Number(item.quantity || 1) * Number(item.selling_price || 0)));
+          const taxVal = Number(item.taxable_value || (item.gst_calculation_type?.toLowerCase() === "inclusive" ? itemAmt * 100 / (100 + rate) : itemAmt));
+          const tGst = Number(item.total_gst || (rate > 0 ? (item.gst_calculation_type?.toLowerCase() === "inclusive" ? itemAmt - taxVal : taxVal * rate / 100) : 0));
 
           if (!map.has(hsn)) {
             map.set(hsn, { hsn, description: item.product_name || "Product", qty: 0, taxable: 0, gst: 0 });
@@ -383,20 +429,20 @@ export default function GstDashboardPage() {
     });
 
     return Array.from(map.values());
-  }, [filteredSales, saleItemsList]);
+  }, [filteredSales, saleItemsList, productMap]);
 
   // Monthly GST Summary
   const monthlySummary = useMemo(() => {
     const map = new Map<string, { month: string; taxableSales: number; outputGst: number; taxablePurchase: number; inputGst: number }>();
 
     filteredSales.forEach((sale) => {
-      const dStr = (sale.created_date || sale.created_at || "").slice(0, 7); // YYYY-MM
+      const dStr = (sale.created_date || sale.created_at || "").slice(0, 7);
       if (!dStr) return;
       if (!map.has(dStr)) {
         map.set(dStr, { month: dStr, taxableSales: 0, outputGst: 0, taxablePurchase: 0, inputGst: 0 });
       }
       const entry = map.get(dStr)!;
-      const hTax = Number(sale.taxable_amount || sale.subtotal || 0);
+      const hTax = Number(sale.taxable_amount || 0);
       const hGst = Number(sale.total_tax || 0);
       entry.taxableSales += hTax;
       entry.outputGst += hGst;
@@ -497,7 +543,7 @@ export default function GstDashboardPage() {
           <div className="space-y-1">
             <p className="font-black">Read-Only Working Dashboard Notice</p>
             <p className="text-[11px] text-amber-800">
-              This dashboard calculates working totals based solely on saved invoice GST snapshots. Estimated Net GST Payable is recorded Output GST minus recorded Input GST. This is not an officially filed government GST return. Please verify all figures before filing GSTR-1 or GSTR-3B.
+              This dashboard reads original saved billing tax snapshots directly from invoices and purchase bills, falling back to product catalog GST configuration when missing. Invoices without tax configuration are marked "Requires Review".
             </p>
           </div>
         </div>
@@ -702,35 +748,76 @@ export default function GstDashboardPage() {
                     ) : (
                       filteredSales.map((sale) => {
                         const items = saleItemsList.filter((i) => i.sale_id === sale.id);
-                        let sTaxable = Number(sale.taxable_amount || 0);
-                        let sCgst = Number(sale.cgst_total || 0);
-                        let sSgst = Number(sale.sgst_total || 0);
-                        let sIgst = Number(sale.igst_total || 0);
-                        let sGst = Number(sale.total_tax || (sCgst + sSgst + sIgst));
+                        const invoiceTotal = Number(sale.total_amount || sale.total || 0);
+                        const hTaxable = Number(sale.taxable_amount || 0);
+                        const hCgst = Number(sale.cgst_total || 0);
+                        const hSgst = Number(sale.sgst_total || 0);
+                        const hIgst = Number(sale.igst_total || 0);
+                        const hGst = Number(sale.total_tax || (hCgst + hSgst + hIgst));
+
+                        let sTaxable = hTaxable;
+                        let sCgst = hCgst;
+                        let sSgst = hSgst;
+                        let sIgst = hIgst;
+                        let sGst = hGst;
 
                         if (sTaxable === 0 && sGst === 0 && items.length > 0) {
                           items.forEach((item) => {
-                            const rate = Number(item.gst_rate || 0);
-                            const tVal = Number(item.taxable_value || (Number(item.total || 0) / (1 + rate / 100)));
+                            const prod = productMap.get(item.product_id);
+                            const rate = Number(item.gst_rate ?? item.gst_percentage ?? prod?.gst_percentage ?? 0);
+                            const itemAmt = Number(item.total_amount || item.total || (Number(item.quantity || 1) * Number(item.selling_price || 0)));
+                            const calcType = (item.gst_calculation_type || prod?.gst_calculation_type || "Exclusive").toLowerCase();
+
+                            let tVal = Number(item.taxable_value || 0);
+                            let tGst = Number(item.total_gst || 0);
+
+                            if (tVal === 0 && tGst === 0 && rate > 0) {
+                              if (calcType === "inclusive") {
+                                tVal = itemAmt * 100 / (100 + rate);
+                                tGst = itemAmt - tVal;
+                              } else {
+                                tVal = itemAmt;
+                                tGst = tVal * rate / 100;
+                              }
+                            } else if (tVal === 0 && tGst === 0 && rate === 0) {
+                              tVal = itemAmt;
+                              tGst = 0;
+                            }
+
                             sTaxable += tVal;
-                            sCgst += Number(item.cgst_amount || 0);
-                            sSgst += Number(item.sgst_amount || 0);
+                            sCgst += Number(item.cgst_amount || (tGst / 2));
+                            sSgst += Number(item.sgst_amount || (tGst / 2));
                             sIgst += Number(item.igst_amount || 0);
-                            sGst += Number(item.total_gst || 0);
+                            sGst += tGst;
                           });
+                        }
+
+                        const isUnverified = (sTaxable === 0 && sGst === 0 && items.length === 0);
+                        if (isUnverified) {
+                          sTaxable = invoiceTotal;
+                          sGst = 0;
+                          sCgst = 0;
+                          sSgst = 0;
                         }
 
                         return (
                           <tr key={sale.id} className="hover:bg-slate-50/80">
-                            <td className="p-3 font-mono font-black text-slate-900">{sale.bill_no}</td>
+                            <td className="p-3 font-mono font-black text-slate-900">
+                              {sale.invoice_number || sale.bill_no || "BILL-0000"}
+                              {isUnverified && (
+                                <span className="ml-1.5 px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded text-[9px] font-black uppercase" title="Missing saved billing tax snapshot.">
+                                  Requires Review
+                                </span>
+                              )}
+                            </td>
                             <td className="p-3">{new Date(sale.created_date || sale.created_at).toLocaleDateString("en-IN")}</td>
                             <td className="p-3 font-bold">{sale.customer_name || "Walk-in Customer"}</td>
-                            <td className="p-3 text-right font-bold">{money(sTaxable || Number(sale.total_amount || 0))}</td>
+                            <td className="p-3 text-right font-bold">{money(sTaxable)}</td>
                             <td className="p-3 text-right">{money(sCgst)}</td>
                             <td className="p-3 text-right">{money(sSgst)}</td>
                             <td className="p-3 text-right">{money(sIgst)}</td>
                             <td className="p-3 text-right font-black text-indigo-600">{money(sGst)}</td>
-                            <td className="p-3 text-right font-black text-slate-900">{money(sale.total_amount || sale.total || 0)}</td>
+                            <td className="p-3 text-right font-black text-slate-900">{money(invoiceTotal)}</td>
                           </tr>
                         );
                       })
@@ -771,6 +858,7 @@ export default function GstDashboardPage() {
                     ) : (
                       filteredPurchaseBills.map((bill) => {
                         const items = Array.isArray(bill.items) ? bill.items : [];
+                        const billTotal = Number(bill.total_amount || 0);
                         let bTaxable = 0;
                         let bCgst = 0;
                         let bSgst = 0;
@@ -785,17 +873,30 @@ export default function GstDashboardPage() {
                           bGst += Number(i.total_gst || 0);
                         });
 
+                        const isUnverified = (bTaxable === 0 && bGst === 0 && items.length === 0);
+                        if (isUnverified) {
+                          bTaxable = billTotal;
+                          bGst = 0;
+                        }
+
                         return (
                           <tr key={bill.id} className="hover:bg-slate-50/80">
-                            <td className="p-3 font-mono font-black text-slate-900">{bill.invoice_no}</td>
+                            <td className="p-3 font-mono font-black text-slate-900">
+                              {bill.invoice_number || bill.invoice_no || bill.bill_no || "BILL-0000"}
+                              {isUnverified && (
+                                <span className="ml-1.5 px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded text-[9px] font-black uppercase" title="Missing saved purchase tax data.">
+                                  Requires Review
+                                </span>
+                              )}
+                            </td>
                             <td className="p-3">{new Date(bill.invoice_date || bill.created_at).toLocaleDateString("en-IN")}</td>
                             <td className="p-3 font-bold">{bill.supplier_name}</td>
-                            <td className="p-3 text-right font-bold">{money(bTaxable || Number(bill.total_amount || 0))}</td>
+                            <td className="p-3 text-right font-bold">{money(bTaxable)}</td>
                             <td className="p-3 text-right">{money(bCgst)}</td>
                             <td className="p-3 text-right">{money(bSgst)}</td>
                             <td className="p-3 text-right">{money(bIgst)}</td>
                             <td className="p-3 text-right font-black text-emerald-600">{money(bGst)}</td>
-                            <td className="p-3 text-right font-black text-slate-900">{money(bill.total_amount || 0)}</td>
+                            <td className="p-3 text-right font-black text-slate-900">{money(billTotal)}</td>
                           </tr>
                         );
                       })

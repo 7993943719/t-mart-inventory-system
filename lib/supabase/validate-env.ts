@@ -90,6 +90,11 @@ export function resolveDeploymentEnvironment(
   const isVercel =
     env.VERCEL === "1" || Boolean(rawVercelEnv);
 
+  // Local development only.
+  if (nodeEnv === "development") {
+    return "development";
+  }
+
   // Prefer the explicitly configured public environment.
   if (publicEnv) {
     if (!isDeploymentEnvironment(publicEnv)) {

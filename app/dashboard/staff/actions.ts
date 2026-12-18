@@ -27,7 +27,7 @@ export async function getBusinessStaffMembers(businessId: string) {
     throw new Error("Unauthorized. Please log in again.");
   }
 
-  // 1. Verify requester is Owner/Admin of the exact business ID BEFORE using service-role client
+  // Verify requester membership in businessId
   const { data: membership, error: memberError } = await supabaseServer
     .from("business_members")
     .select("role")
@@ -68,7 +68,7 @@ export async function getBusinessStaffMembers(businessId: string) {
 
   const userIds = (members || []).map((m) => m.user_id).filter(Boolean);
 
-  // Fetch profiles safely (only existing columns: id, full_name, phone, is_active)
+  // Fetch profiles safely
   const { data: profilesData, error: profErr } = await supabaseAdmin
     .from("profiles")
     .select("id, full_name, phone, is_active")
@@ -120,6 +120,409 @@ export async function getBusinessStaffMembers(businessId: string) {
   return enrichedStaff;
 }
 
+export async function getStaffMemberProfile(memberId: string) {
+  if (!memberId) {
+    throw new Error("Member ID is required.");
+  }
+
+  const supabaseServer = await createClient();
+  const { data: { user }, error: authError } = await supabaseServer.auth.getUser();
+
+  if (authError || !user) {
+    throw new Error("Unauthorized. Please log in again.");
+  }
+
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceRoleKey) {
+    throw new Error("Server configuration error: SUPABASE_SERVICE_ROLE_KEY is required.");
+  }
+
+  const supabaseAdmin = createSupabaseAdminClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    serviceRoleKey,
+    { auth: { persistSession: false, autoRefreshToken: false } }
+  );
+
+  // 1. Fetch business member
+  const { data: member, error: memberErr } = await supabaseAdmin
+    .from("business_members")
+    .select("*, businesses(*)")
+    .eq("id", memberId)
+    .single();
+
+  if (memberErr || !member) {
+    throw new Error("Staff member not found.");
+  }
+
+  // 2. Verify requester has access to this business
+  const { data: reqMem } = await supabaseServer
+    .from("business_members")
+    .select("role")
+    .eq("business_id", member.business_id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  const isOwnerOrAdmin = reqMem && ["owner", "admin"].includes((reqMem.role || "").toLowerCase());
+  const isSelf = member.user_id === user.id;
+
+  if (!isOwnerOrAdmin && !isSelf) {
+    throw new Error("Access denied.");
+  }
+
+  // 3. Fetch profile & Auth user details
+  let email = "";
+  let metaFullName = "";
+  let metaPhone = "";
+  try {
+    const { data: authUserData } = await supabaseAdmin.auth.admin.getUserById(member.user_id);
+    if (authUserData?.user) {
+      email = authUserData.user.email || "";
+      const meta = authUserData.user.user_metadata || {};
+      metaFullName = meta.full_name || meta.name || "";
+      metaPhone = authUserData.user.phone || meta.phone || meta.mobile || "";
+    }
+  } catch (e) {}
+
+  const { data: prof } = await supabaseAdmin
+    .from("profiles")
+    .select("full_name, phone, is_active")
+    .eq("id", member.user_id)
+    .maybeSingle();
+
+  const fullName = prof?.full_name || metaFullName || "Team Member";
+  const phoneNum = prof?.phone || metaPhone || "";
+
+  // 4. Fetch attendance records
+  const { data: attendance } = await supabaseAdmin
+    .from("staff_attendance")
+    .select("*")
+    .eq("business_member_id", memberId)
+    .order("attendance_date", { ascending: false });
+
+  // 5. Fetch salary settings
+  const { data: salary } = await supabaseAdmin
+    .from("staff_salary_settings")
+    .select("*")
+    .eq("business_member_id", memberId)
+    .maybeSingle();
+
+  // 6. Fetch leave requests
+  const { data: leaveRequests } = await supabaseAdmin
+    .from("staff_leave_requests")
+    .select("*")
+    .eq("business_member_id", memberId)
+    .order("created_at", { ascending: false });
+
+  // 7. Fetch advance payments
+  const { data: advances } = await supabaseAdmin
+    .from("staff_advance_payments")
+    .select("*")
+    .eq("business_member_id", memberId)
+    .order("created_at", { ascending: false });
+
+  // 8. Fetch settlements
+  const { data: settlements } = await supabaseAdmin
+    .from("staff_settlements")
+    .select("*")
+    .eq("business_member_id", memberId)
+    .order("created_at", { ascending: false });
+
+  return {
+    member: {
+      ...member,
+      profiles: {
+        full_name: fullName,
+        phone: phoneNum.trim() ? phoneNum : "Not configured",
+        email: email || "Not configured",
+        is_active: prof?.is_active ?? (member.status !== "Inactive"),
+      },
+    },
+    attendance: attendance || [],
+    salary: salary || null,
+    leaveRequests: leaveRequests || [],
+    advances: advances || [],
+    settlements: settlements || [],
+  };
+}
+
+export async function updateStaffMemberDetails(input: {
+  businessId: string;
+  memberId: string;
+  userId: string;
+  fullName: string;
+  phone?: string;
+  role: string;
+  isActive: boolean;
+}) {
+  const { businessId, memberId, userId, fullName, phone, role, isActive } = input;
+  if (!businessId || !memberId || !userId || !fullName || !role) {
+    throw new Error("All required fields must be provided.");
+  }
+
+  const supabaseServer = await createClient();
+  const { data: { user }, error: authError } = await supabaseServer.auth.getUser();
+
+  if (authError || !user) {
+    throw new Error("Unauthorized. Please log in again.");
+  }
+
+  // Verify requester is Owner/Admin of this business
+  const { data: reqMem } = await supabaseServer
+    .from("business_members")
+    .select("role")
+    .eq("business_id", businessId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!reqMem || !["owner", "admin"].includes((reqMem.role || "").toLowerCase())) {
+    throw new Error("Access denied: Only Owner or Admin can edit staff details.");
+  }
+
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceRoleKey) {
+    throw new Error("Server configuration error: SUPABASE_SERVICE_ROLE_KEY is required.");
+  }
+
+  const supabaseAdmin = createSupabaseAdminClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    serviceRoleKey,
+    { auth: { persistSession: false, autoRefreshToken: false } }
+  );
+
+  const dbRole = roleMap[role as keyof typeof roleMap] || "staff";
+
+  // Update profiles table
+  const { error: profErr } = await supabaseAdmin
+    .from("profiles")
+    .update({
+      full_name: fullName.trim(),
+      phone: phone?.trim() || null,
+      is_active: isActive,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", userId);
+
+  if (profErr) {
+    throw new Error(`Failed to update profile: ${profErr.message}`);
+  }
+
+  // Update business_members table
+  const { error: memErr } = await supabaseAdmin
+    .from("business_members")
+    .update({
+      role: dbRole,
+      status: isActive ? "Active" : "Inactive",
+    })
+    .eq("id", memberId)
+    .eq("business_id", businessId);
+
+  if (memErr) {
+    throw new Error(`Failed to update business membership: ${memErr.message}`);
+  }
+
+  revalidatePath(`/dashboard/staff/${memberId}`);
+  revalidatePath("/dashboard/staff");
+  return { success: true, message: "Staff employee details updated successfully." };
+}
+
+export async function resetStaffPassword(input: {
+  businessId: string;
+  userId: string;
+  newPassword: string;
+  confirmPassword: string;
+}) {
+  const { businessId, userId, newPassword, confirmPassword } = input;
+  if (!businessId || !userId || !newPassword || !confirmPassword) {
+    throw new Error("All password fields are required.");
+  }
+
+  if (newPassword.length < 6) {
+    throw new Error("New password must be at least 6 characters long.");
+  }
+
+  if (newPassword !== confirmPassword) {
+    throw new Error("New password and confirmation do not match.");
+  }
+
+  const supabaseServer = await createClient();
+  const { data: { user }, error: authError } = await supabaseServer.auth.getUser();
+
+  if (authError || !user) {
+    throw new Error("Unauthorized. Please log in again.");
+  }
+
+  // Verify requester is Owner/Admin of this business
+  const { data: reqMem } = await supabaseServer
+    .from("business_members")
+    .select("role")
+    .eq("business_id", businessId)
+    .eq("user_id", user.id)
+    .maybeSingle();
+
+  if (!reqMem || !["owner", "admin"].includes((reqMem.role || "").toLowerCase())) {
+    throw new Error("Access denied: Only Owner or Admin can reset staff passwords.");
+  }
+
+  // Verify target user belongs to this business
+  const { data: targetMem } = await supabaseServer
+    .from("business_members")
+    .select("id")
+    .eq("business_id", businessId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (!targetMem) {
+    throw new Error("Target user does not belong to this business.");
+  }
+
+  // Prevent accidental owner password reset by non-owner or self check if needed
+  const { data: biz } = await supabaseServer
+    .from("businesses")
+    .select("owner_id")
+    .eq("id", businessId)
+    .maybeSingle();
+
+  if (biz && biz.owner_id === userId && user.id !== userId) {
+    throw new Error("Cannot reset the business owner's password.");
+  }
+
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceRoleKey) {
+    throw new Error("Server configuration error: SUPABASE_SERVICE_ROLE_KEY is required.");
+  }
+
+  const supabaseAdmin = createSupabaseAdminClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    serviceRoleKey,
+    { auth: { persistSession: false, autoRefreshToken: false } }
+  );
+
+  const { error: resetErr } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+    password: newPassword,
+  });
+
+  if (resetErr) {
+    throw new Error(`Failed to reset password: ${resetErr.message}`);
+  }
+
+  return { success: true, message: "Login password successfully reset." };
+}
+
+export async function saveStaffLeaveRequest(input: {
+  businessId: string;
+  businessMemberId: string;
+  leaveType: string;
+  startDate: string;
+  endDate: string;
+  reason?: string;
+}) {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) throw new Error("Unauthorized.");
+
+  await enforceModulePermission(supabase, user.id, input.businessId, "staff");
+
+  const { error } = await supabase.from("staff_leave_requests").insert([
+    {
+      business_id: input.businessId,
+      business_member_id: input.businessMemberId,
+      leave_type: input.leaveType,
+      start_date: input.startDate,
+      end_date: input.endDate,
+      reason: input.reason?.trim() || null,
+      status: "Pending",
+    },
+  ]);
+
+  if (error) throw new Error(error.message || "Failed to submit leave request.");
+  revalidatePath(`/dashboard/staff/${input.businessMemberId}`);
+  return { success: true, message: "Leave request submitted successfully." };
+}
+
+export async function saveStaffAdvancePayment(input: {
+  businessId: string;
+  businessMemberId: string;
+  amount: number;
+  reason?: string;
+  paymentMethod?: string;
+}) {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) throw new Error("Unauthorized.");
+
+  await enforceModulePermission(supabase, user.id, input.businessId, "staff");
+
+  if (!Number.isFinite(input.amount) || input.amount <= 0) {
+    throw new Error("Enter a valid positive advance amount.");
+  }
+
+  const { error } = await supabase.from("staff_advance_payments").insert([
+    {
+      business_id: input.businessId,
+      business_member_id: input.businessMemberId,
+      amount: input.amount,
+      reason: input.reason?.trim() || null,
+      payment_method: input.paymentMethod || "CASH",
+      status: "Active",
+      created_by: user.id,
+    },
+  ]);
+
+  if (error) throw new Error(error.message || "Failed to record advance payment.");
+  revalidatePath(`/dashboard/staff/${input.businessMemberId}`);
+  return { success: true, message: "Advance payment recorded successfully." };
+}
+
+export async function saveStaffSettlement(input: {
+  businessId: string;
+  businessMemberId: string;
+  payrollMonth: string;
+  grossEarnings: number;
+  deductions: number;
+  advanceRecovery: number;
+  netPayable: number;
+  paymentMethod?: string;
+  reference?: string;
+  breakdown?: any;
+}) {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) throw new Error("Unauthorized.");
+
+  await enforceModulePermission(supabase, user.id, input.businessId, "staff");
+
+  const { data: existing } = await supabase
+    .from("staff_settlements")
+    .select("id")
+    .eq("business_member_id", input.businessMemberId)
+    .eq("payroll_month", input.payrollMonth)
+    .maybeSingle();
+
+  if (existing) {
+    throw new Error(`Salary settlement for ${input.payrollMonth} has already been completed and cannot be duplicated.`);
+  }
+
+  const { error } = await supabase.from("staff_settlements").insert([
+    {
+      business_id: input.businessId,
+      business_member_id: input.businessMemberId,
+      payroll_month: input.payrollMonth,
+      gross_earnings: input.grossEarnings,
+      deductions: input.deductions,
+      advance_recovery: input.advanceRecovery,
+      net_payable: input.netPayable,
+      payment_method: input.paymentMethod || "CASH",
+      reference: input.reference?.trim() || null,
+      calculation_breakdown: input.breakdown || {},
+      created_by: user.id,
+    },
+  ]);
+
+  if (error) throw new Error(error.message || "Failed to process salary settlement.");
+  revalidatePath(`/dashboard/staff/${input.businessMemberId}`);
+  return { success: true, message: "Salary settlement authorized and recorded successfully." };
+}
+
 export async function createStaffMember(formData: {
   businessId: string;
   fullName: string;
@@ -147,7 +550,6 @@ export async function createStaffMember(formData: {
     throw new Error("Unauthorized. Please log in again.");
   }
 
-  // Verify requester membership and owner/admin role for this specific business
   const { data: membership, error: memberError } = await supabaseServer
     .from("business_members")
     .select("role")
@@ -166,7 +568,6 @@ export async function createStaffMember(formData: {
     throw new Error("Only Owner or Admin can add staff members.");
   }
 
-  // Verify subscription member limit
   const { data: limitCheck, error: limitErr } = await supabaseServer.rpc("check_business_member_limit", {
     p_business_id: businessId,
   });
@@ -200,7 +601,6 @@ export async function createStaffMember(formData: {
     { auth: { persistSession: false, autoRefreshToken: false } }
   );
 
-  // Authoritative duplicate check using Auth admin API listUsers
   try {
     const { data: existingUsers } = await supabaseAdmin.auth.admin.listUsers();
     const foundUser = (existingUsers?.users || []).find(
@@ -215,7 +615,6 @@ export async function createStaffMember(formData: {
     }
   }
 
-  // Create new Auth user securely via Admin API
   const { data: newUserData, error: createUserErr } = await supabaseAdmin.auth.admin.createUser({
     email: normalizedEmail,
     password: password,
@@ -240,7 +639,6 @@ export async function createStaffMember(formData: {
     throw new Error("Failed to obtain new user ID.");
   }
 
-  // Upsert profile record with phone
   const { error: profileErr } = await supabaseAdmin.from("profiles").upsert([
     {
       id: newUserId,
@@ -256,7 +654,6 @@ export async function createStaffMember(formData: {
     console.error("Profile upsert error:", profileErr);
   }
 
-  // Insert business membership
   const { error: memInsertErr } = await supabaseAdmin.from("business_members").insert([
     {
       business_id: businessId,
@@ -296,7 +693,6 @@ export async function deleteStaffMember(input: {
     throw new Error("Unauthorized. Please log in again.");
   }
 
-  // Verify requester is Owner/Admin of this business
   const { data: requesterMem, error: reqMemErr } = await supabaseServer
     .from("business_members")
     .select("role")
@@ -319,7 +715,6 @@ export async function deleteStaffMember(input: {
     { auth: { persistSession: false, autoRefreshToken: false } }
   );
 
-  // Fetch target member
   const { data: targetMem, error: targetMemErr } = await supabaseAdmin
     .from("business_members")
     .select("id, user_id, role")
@@ -331,7 +726,6 @@ export async function deleteStaffMember(input: {
     throw new Error("Staff member not found in this business.");
   }
 
-  // Owner Protection: Check businesses.owner_id and self-deletion
   const { data: biz } = await supabaseAdmin
     .from("businesses")
     .select("owner_id")
@@ -346,27 +740,12 @@ export async function deleteStaffMember(input: {
     throw new Error("Cannot delete your own account.");
   }
 
-  // Delete related staff attendance
-  const { error: attDelErr } = await supabaseAdmin
-    .from("staff_attendance")
-    .delete()
-    .eq("business_member_id", businessMemberId);
+  await supabaseAdmin.from("staff_attendance").delete().eq("business_member_id", businessMemberId);
+  await supabaseAdmin.from("staff_salary_settings").delete().eq("business_member_id", businessMemberId);
+  await supabaseAdmin.from("staff_leave_requests").delete().eq("business_member_id", businessMemberId);
+  await supabaseAdmin.from("staff_advance_payments").delete().eq("business_member_id", businessMemberId);
+  await supabaseAdmin.from("staff_settlements").delete().eq("business_member_id", businessMemberId);
 
-  if (attDelErr) {
-    throw new Error(`Failed to delete attendance records: ${attDelErr.message}`);
-  }
-
-  // Delete related salary settings
-  const { error: salDelErr } = await supabaseAdmin
-    .from("staff_salary_settings")
-    .delete()
-    .eq("business_member_id", businessMemberId);
-
-  if (salDelErr) {
-    throw new Error(`Failed to delete salary settings: ${salDelErr.message}`);
-  }
-
-  // Delete business membership
   const { error: delMemErr } = await supabaseAdmin
     .from("business_members")
     .delete()
