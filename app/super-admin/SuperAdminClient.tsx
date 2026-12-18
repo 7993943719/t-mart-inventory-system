@@ -42,6 +42,7 @@ import {
   adminArchiveBusinessAction,
   adminPermanentlyDeleteBusinessAction,
   adminReconcileBusinessMembershipsAction,
+  adminUpdateSubscriptionAction,
 } from "./actions";
 
 export interface Props {
@@ -229,53 +230,16 @@ export default function SuperAdminClient({
           setSuccessMsg(reconRes.message);
         }
       } else {
-        let updateErr = null;
-        const res1 = await supabase
-          .from("subscriptions")
-          .update({
-            amount: editAmount,
-            member_limit: editMemberLimit,
-          })
-          .eq("id", subId);
-        updateErr = res1.error;
-
-        if (updateErr && (updateErr.message?.includes("member_limit") || updateErr.code === "PGRST204" || updateErr.code === "42703")) {
-          console.warn("member_limit column pending migration; updating amount only.");
-          const res2 = await supabase
-            .from("subscriptions")
-            .update({
-              amount: editAmount,
-            })
-            .eq("id", subId);
-          updateErr = res2.error;
+        const res = await adminUpdateSubscriptionAction({
+          businessId: selectedBizForEdit.id,
+          subscriptionId: subId,
+          plan: editPlanId,
+          amount: editAmount,
+          memberLimit: editMemberLimit,
+        });
+        if (res && res.success) {
+          setSuccessMsg(res.message);
         }
-
-        if (updateErr) throw updateErr;
-
-        // Readback verification from database
-        const { data: readbackSub } = await supabase
-          .from("subscriptions")
-          .select("amount, member_limit, plan, status")
-          .eq("id", subId)
-          .maybeSingle();
-
-        if (readbackSub) {
-          setSubscriptions((prev) =>
-            prev.map((s) =>
-              s.id === subId
-                ? {
-                    ...s,
-                    amount: readbackSub.amount,
-                    member_limit: readbackSub.member_limit !== null ? readbackSub.member_limit : editMemberLimit,
-                    plan: readbackSub.plan,
-                    status: readbackSub.status,
-                  }
-                : s
-            )
-          );
-        }
-
-        setSuccessMsg(`Business subscription and member limit (max ${editMemberLimit}) updated and verified successfully!`);
       }
 
       setEditBizModalOpen(false);
