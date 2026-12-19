@@ -636,33 +636,40 @@ export default function PurchasesPage() {
                 })()}
 
                 <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-                {vendorBills.map((b) => (
-                  <div key={b.id} className="p-4 bg-slate-50 rounded-2xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-black text-slate-900 text-xs">Invoice #{b.invoice_no}</span>
-                        <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${b.status === "stock_added" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
-                          {b.status === "stock_added" ? "Stock Added" : "Pending Stock"}
-                        </span>
-                      </div>
-                      <p className="text-[10px] text-slate-400 mt-0.5">Date: {b.invoice_date || "N/A"} • Items: {Array.isArray(b.items) ? b.items.length : 0}</p>
-                      <p className="text-[10px] text-slate-500 font-medium">Paid: ₹{Number(b.paid || 0).toFixed(2)} • Balance: ₹{Number(b.balance || 0).toFixed(2)}</p>
-                    </div>
+                  {vendorBills.map((b) => {
+                    const bNo = b.internal_bill_number || "Number pending";
+                    const rawInv = (b.invoice_no || "").trim();
+                    const isLegacyFallback = /^INV-\d+$/i.test(rawInv);
+                    const bRef = rawInv && !isLegacyFallback ? `Supplier Ref: ${rawInv}` : "";
+                    return (
+                      <div key={b.id} className="p-4 bg-slate-50 rounded-2xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-black text-slate-900 text-xs">#{bNo}</span>
+                            {bRef && <span className="text-[10px] text-slate-500 font-normal">{bRef}</span>}
+                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${b.status === "stock_added" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+                              {b.status === "stock_added" ? "Stock Added" : "Pending Stock"}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-slate-400 mt-0.5">Date: {b.invoice_date || "N/A"} • Items: {Array.isArray(b.items) ? b.items.length : 0}</p>
+                          <p className="text-[10px] text-slate-500 font-medium">Paid: ₹{Number(b.paid || 0).toFixed(2)} • Balance: ₹{Number(b.balance || 0).toFixed(2)}</p>
+                        </div>
 
-                    <div className="text-right flex items-center justify-between sm:justify-end w-full sm:w-auto gap-3 pt-2 sm:pt-0 border-t sm:border-t-0">
-                      <div>
-                        <span className="block font-black text-slate-900 text-xs">₹{Number(b.billTotal || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                        <div className="text-right flex items-center justify-between sm:justify-end w-full sm:w-auto gap-3 pt-2 sm:pt-0 border-t sm:border-t-0">
+                          <div>
+                            <span className="block font-black text-slate-900 text-xs">₹{Number(b.billTotal || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                          </div>
+                          <a
+                            href={b.status === "pending_stock" ? `/dashboard/stock/bills/${b.id}/review` : `/dashboard/stock/bills/${b.id}`}
+                            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-[11px] transition inline-block min-h-[36px]"
+                          >
+                            {b.status === "pending_stock" ? "Review & Add Stock" : "View Details"}
+                          </a>
+                        </div>
                       </div>
-                      <a
-                        href={b.status === "pending_stock" ? `/dashboard/stock/bills/${b.id}/review` : `/dashboard/stock/bills/${b.id}`}
-                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-[11px] transition inline-block min-h-[36px]"
-                      >
-                        {b.status === "pending_stock" ? "Review & Add Stock" : "View Details"}
-                      </a>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 

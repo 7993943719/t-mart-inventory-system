@@ -5,7 +5,7 @@ import { SharedDashboardLayout } from "@/components/layout/SharedDashboardLayout
 import { createClient } from "@/lib/supabase/client";
 import { saveProductAction } from "@/app/dashboard/products/actions";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Save, Plus, Trash2, Loader2, CheckCircle2, AlertTriangle, Calculator, FileText, Search } from "lucide-react";
+import { ArrowLeft, Save, Plus, Trash2, Loader2, CheckCircle2, AlertTriangle, Calculator, FileText, Search, X } from "lucide-react";
 
 export default function EditPurchaseBillPage() {
   const [supabase] = useState(() => createClient());
@@ -120,6 +120,8 @@ export default function EditPurchaseBillPage() {
         name: "",
         quantity: 1,
         purchase_price: 100,
+        gst_percentage: 0,
+        gst_calculation_type: "inclusive",
         weight: 0,
         isBlank: true,
       },
@@ -151,7 +153,6 @@ export default function EditPurchaseBillPage() {
     setTotalExpenses(calcTotal);
   };
 
-  // Add product from catalog
   const handleAddProductFromCatalog = (prod: any) => {
     if (activeRowIndexForCatalog !== null && activeRowIndexForCatalog >= 0) {
       const updated = [...items];
@@ -160,29 +161,26 @@ export default function EditPurchaseBillPage() {
         product_id: prod.id,
         name: prod.name,
         purchase_price: Number(prod.purchase_price || updated[activeRowIndexForCatalog].purchase_price || 100),
+        gst_percentage: Number(prod.gst_percentage || 0),
+        gst_calculation_type: prod.gst_calculation_type || "inclusive",
         weight: Number(prod.weight || prod.net_weight || 0),
         isBlank: false,
       };
       setItems(updated);
       setActiveRowIndexForCatalog(null);
     } else {
-      const existingIdx = items.findIndex((i) => i.product_id === prod.id);
-      if (existingIdx >= 0) {
-        const updated = [...items];
-        updated[existingIdx].quantity = Number(updated[existingIdx].quantity || 0) + 1;
-        setItems(updated);
-      } else {
-        setItems([
-          ...items,
-          {
-            product_id: prod.id,
-            name: prod.name,
-            quantity: 1,
-            purchase_price: Number(prod.purchase_price || 100),
-            weight: Number(prod.weight || prod.net_weight || 0),
-          },
-        ]);
-      }
+      setItems([
+        ...items,
+        {
+          product_id: prod.id,
+          name: prod.name,
+          quantity: 1,
+          purchase_price: Number(prod.purchase_price || 100),
+          gst_percentage: Number(prod.gst_percentage || 0),
+          gst_calculation_type: prod.gst_calculation_type || "inclusive",
+          weight: Number(prod.weight || prod.net_weight || 0),
+        },
+      ]);
     }
     setCatalogModalOpen(false);
   };
@@ -236,6 +234,8 @@ export default function EditPurchaseBillPage() {
         product_id: newProdId,
         name: newProdName.trim(),
         purchase_price: newProdPurchasePrice,
+        gst_percentage: 0,
+        gst_calculation_type: "inclusive",
         isBlank: false,
       };
       setItems(updated);
@@ -262,22 +262,54 @@ export default function EditPurchaseBillPage() {
     setItems(updated);
   };
 
-  // Calculations
-  const totalProductValue = items.reduce((sum, item) => sum + (Number(item.quantity || 0) * Number(item.purchase_price || 0)), 0);
+  // Calculations with unit-wise GST Inclusive/Exclusive support
   const totalQty = items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const totalWeight = items.reduce((sum, item) => sum + Number(item.weight || 0), 0);
-
-  // Calculate landed costs with exact rounding reconciliation
   const numItems = items.length;
   let runningExpSum = 0;
 
   const calculatedItems = items.map((item, idx) => {
     const qty = Number(item.quantity || 0);
-    const price = Number(item.purchase_price || 0);
-    const itemVal = qty * price;
+    const unitPrice = Number(item.purchase_price || 0);
+    const gstRate = Number(item.gst_percentage || 0);
+    const gstMode = item.gst_calculation_type || "inclusive";
+
+    let unitTaxable = 0;
+    let unitGst = 0;
+
+    if (gstRate > 0) {
+      if (gstMode === "inclusive") {
+        unitTaxable = unitPrice * 100 / (100 + gstRate);
+        unitGst = unitPrice - unitTaxable;
+      } else {
+        unitTaxable = unitPrice;
+        unitGst = unitTaxable * gstRate / 100;
+      }
+    } else {
+      unitTaxable = unitPrice;
+      unitGst = 0;
+    }
+
+    const totalTaxableValue = Number((unitTaxable * qty).toFixed(2));
+    const totalGstAmount = Number((unitGst * qty).toFixed(2));
+    const totalPurchaseValue = Number((totalTaxableValue + totalGstAmount).toFixed(2));
+    const cgstAmount = Number((totalGstAmount / 2).toFixed(2));
+    const sgstAmount = Number((totalGstAmount / 2).toFixed(2));
+    const igstAmount = 0;
+
+    const itemVal = totalTaxableValue;
     const w = Number(item.weight || 0);
 
     let allocatedExp = 0;
+    const totalProductTaxableValue = items.reduce((sum, it) => {
+      const q = Number(it.quantity || 0);
+      const p = Number(it.purchase_price || 0);
+      const r = Number(it.gst_percentage || 0);
+      const m = it.gst_calculation_type || "inclusive";
+      const t = r > 0 && m === "inclusive" ? p * 100 / (100 + r) : p;
+      return sum + (q * t);
+    }, 0);
+
     if (numItems > 0) {
       if (idx === numItems - 1) {
         allocatedExp = Number((totalExpenses - runningExpSum).toFixed(4));
@@ -286,8 +318,8 @@ export default function EditPurchaseBillPage() {
           allocatedExp = Number((totalExpenses * (qty / totalQty)).toFixed(4));
         } else if (allocationMethod === "weight" && totalWeight > 0) {
           allocatedExp = Number((totalExpenses * (w / totalWeight)).toFixed(4));
-        } else if (allocationMethod === "value" && totalProductValue > 0) {
-          allocatedExp = Number((totalExpenses * (itemVal / totalProductValue)).toFixed(4));
+        } else if (allocationMethod === "value" && totalProductTaxableValue > 0) {
+          allocatedExp = Number((totalExpenses * (itemVal / totalProductTaxableValue)).toFixed(4));
         } else {
           allocatedExp = Number((totalExpenses / numItems).toFixed(4));
         }
@@ -295,17 +327,24 @@ export default function EditPurchaseBillPage() {
       }
     }
 
-    const landedCostPerUnit = qty > 0 ? Number((price + (allocatedExp / qty)).toFixed(4)) : price;
+    const landedCostPerUnit = qty > 0 ? Number((unitTaxable + (allocatedExp / qty)).toFixed(4)) : unitTaxable;
 
     return {
       ...item,
+      gst_percentage: gstRate,
+      gst_calculation_type: gstMode,
+      taxable_value: totalTaxableValue,
+      cgst_amount: cgstAmount,
+      sgst_amount: sgstAmount,
+      igst_amount: igstAmount,
+      total_gst: totalGstAmount,
       allocatedExpense: allocatedExp,
       landedCostPerUnit,
-      productValue: Number((qty * price).toFixed(2)),
+      productValue: totalPurchaseValue,
     };
   });
 
-  const finalBillTotal = Number((totalProductValue).toFixed(2));
+  const finalBillTotal = Number(calculatedItems.reduce((sum, it) => sum + Number(it.productValue || 0), 0).toFixed(2));
 
   const handleSaveBill = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -336,7 +375,7 @@ export default function EditPurchaseBillPage() {
 
       const payloadJson = {
         supplier_name: supplierName.trim() || "Unknown Vendor",
-        invoice_no: invoiceNo.trim() || "INV-001",
+        invoice_no: invoiceNo.trim() || "",
         invoice_date: invoiceDate || new Date().toISOString().split("T")[0],
         allocation_method: allocationMethod,
         total_expenses: Number(totalExpenses.toFixed(2)),
@@ -367,14 +406,7 @@ export default function EditPurchaseBillPage() {
         router.push(`/dashboard/stock/bills/${billId}`);
       }, 1200);
     } catch (err: any) {
-      console.error("Failed to update purchase bill:", {
-        message: err?.message,
-        code: err?.code,
-        details: err?.details,
-        hint: err?.hint,
-        status: err?.status,
-        raw: err,
-      });
+      console.error("Failed to update purchase bill:", err);
       setErrorMsg(err?.message || err?.details || "Failed to update purchase bill.");
       setSubmitting(false);
     }
@@ -392,7 +424,7 @@ export default function EditPurchaseBillPage() {
       role={role}
       pageTitle="Edit Purchase Bill"
     >
-      <div className="max-w-4xl mx-auto space-y-6 pb-20 text-xs">
+      <div className="max-w-5xl mx-auto space-y-6 pb-20 text-xs">
         {/* HEADER */}
         <div className="flex justify-between items-center bg-white p-4 rounded-2xl border shadow-xs">
           <button
@@ -464,7 +496,7 @@ export default function EditPurchaseBillPage() {
                   <option value="equal">Equal Split</option>
                   <option value="quantity">By Quantity</option>
                   <option value="weight">By Weight</option>
-                  <option value="value">By Product Value</option>
+                  <option value="value">By Product Taxable Value</option>
                 </select>
               </div>
             </div>
@@ -534,12 +566,12 @@ export default function EditPurchaseBillPage() {
               </div>
             </div>
 
-            {/* PRODUCT ITEMS SECTION */}
+            {/* PRODUCT ITEMS SECTION WITH UNIT-WISE GST */}
             <div className="space-y-4 pt-4 border-t">
               <div className="flex flex-wrap justify-between items-center gap-2">
                 <div>
-                  <h3 className="font-black text-slate-900 text-sm">Purchase Items</h3>
-                  <p className="text-[11px] text-slate-400">Add blank rows, select existing products, or create new products inline.</p>
+                  <h3 className="font-black text-slate-900 text-sm">Purchase Items & Unit GST</h3>
+                  <p className="text-[11px] text-slate-400">Configure quantity, GST percentage, and Inclusive vs Exclusive purchase price per unit.</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -566,49 +598,51 @@ export default function EditPurchaseBillPage() {
                   <p className="text-slate-400 text-[11px]">Click "+ Add Blank Row" or "Add Product" above to include items.</p>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-4">
                   {calculatedItems.map((item, index) => (
-                    <div key={index} className="p-4 bg-slate-50 rounded-2xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                      {item.isBlank || !item.product_id ? (
-                        <div className="flex-1 w-full space-y-2">
-                          <div className="flex items-center justify-between">
+                    <div key={index} className="p-4 bg-slate-50 rounded-2xl border space-y-3">
+                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                        {item.isBlank || !item.product_id ? (
+                          <div className="flex-1 space-y-2">
                             <span className="font-black text-rose-600 text-xs">⚠️ Row #{index + 1}: Unlinked Item</span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveItem(index)}
-                              className="text-slate-400 hover:text-rose-600 cursor-pointer text-xs font-bold"
-                            >
-                              Remove Row
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => { setActiveRowIndexForCatalog(index); setCatalogModalOpen(true); }}
+                                className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 font-extrabold text-xs rounded-xl transition cursor-pointer"
+                              >
+                                🔍 Select Existing Product
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openCreateProductModal(index)}
+                                className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold text-xs rounded-xl transition cursor-pointer"
+                              >
+                                ＋ Create New Product
+                              </button>
+                            </div>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => { setActiveRowIndexForCatalog(index); setCatalogModalOpen(true); }}
-                              className="px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 font-extrabold text-xs rounded-xl transition cursor-pointer"
-                            >
-                              🔍 Select Existing Product
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openCreateProductModal(index)}
-                              className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-extrabold text-xs rounded-xl transition cursor-pointer"
-                            >
-                              ＋ Create New Product
-                            </button>
+                        ) : (
+                          <div>
+                            <span className="font-black text-slate-900 text-xs">{item.name}</span>
+                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 mt-0.5">
+                              <span>Landed Cost: <strong className="text-emerald-600">₹{item.landedCostPerUnit}</strong></span>
+                              <span>Alloc. Exp: <strong>₹{item.allocatedExpense}</strong></span>
+                            </div>
                           </div>
-                        </div>
-                      ) : (
-                        <div className="space-y-1 flex-1">
-                          <span className="font-black text-slate-900 text-xs">{item.name}</span>
-                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-                            <span>Landed Cost: <strong className="text-emerald-600">₹{item.landedCostPerUnit}</strong></span>
-                            <span>Alloc. Exp: <strong>₹{item.allocatedExpense}</strong></span>
-                          </div>
-                        </div>
-                      )}
+                        )}
 
-                      <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveItem(index)}
+                          className="text-slate-400 hover:text-rose-600 cursor-pointer text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Remove Row
+                        </button>
+                      </div>
+
+                      {/* ITEM FIELDS GRID */}
+                      <div className="grid grid-cols-2 sm:grid-cols-7 gap-3 pt-2 border-t border-slate-200/60">
                         <div>
                           <label className="block text-[10px] font-bold text-slate-500 uppercase">Qty</label>
                           <input
@@ -618,12 +652,12 @@ export default function EditPurchaseBillPage() {
                             required
                             value={item.quantity}
                             onChange={(e) => handleItemChange(index, "quantity", Number(e.target.value))}
-                            className="w-20 h-9 bg-white border border-slate-200 rounded-lg px-2 font-bold text-xs"
+                            className="w-full h-9 bg-white border border-slate-200 rounded-lg px-2 font-bold text-xs"
                           />
                         </div>
 
                         <div>
-                          <label className="block text-[10px] font-bold text-slate-500 uppercase">Price (₹)</label>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase">Unit Price (₹)</label>
                           <input
                             type="number"
                             step="any"
@@ -631,34 +665,57 @@ export default function EditPurchaseBillPage() {
                             required
                             value={item.purchase_price}
                             onChange={(e) => handleItemChange(index, "purchase_price", Number(e.target.value))}
-                            className="w-24 h-9 bg-white border border-slate-200 rounded-lg px-2 font-bold text-xs"
+                            className="w-full h-9 bg-white border border-slate-200 rounded-lg px-2 font-bold text-xs"
                           />
                         </div>
 
-                        {allocationMethod === "weight" && (
-                          <div>
-                            <label className="block text-[10px] font-bold text-slate-500 uppercase">Weight</label>
-                            <input
-                              type="number"
-                              step="any"
-                              min="0"
-                              value={item.weight || 0}
-                              onChange={(e) => handleItemChange(index, "weight", Number(e.target.value))}
-                              className="w-20 h-9 bg-white border border-slate-200 rounded-lg px-2 font-bold text-xs"
-                            />
-                          </div>
-                        )}
-
-                        {(!item.isBlank && item.product_id) && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveItem(index)}
-                            className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl transition cursor-pointer mt-4"
-                            title="Remove item"
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase">GST %</label>
+                          <select
+                            value={item.gst_percentage || 0}
+                            onChange={(e) => handleItemChange(index, "gst_percentage", Number(e.target.value))}
+                            className="w-full h-9 bg-white border border-slate-200 rounded-lg px-2 font-bold text-xs cursor-pointer"
                           >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
+                            <option value={0}>0%</option>
+                            <option value={5}>5%</option>
+                            <option value={12}>12%</option>
+                            <option value={18}>18%</option>
+                            <option value={28}>28%</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase">Pricing Mode</label>
+                          <select
+                            value={item.gst_calculation_type || "inclusive"}
+                            onChange={(e) => handleItemChange(index, "gst_calculation_type", e.target.value)}
+                            className="w-full h-9 bg-white border border-slate-200 rounded-lg px-2 font-bold text-xs cursor-pointer"
+                          >
+                            <option value="inclusive">Inclusive</option>
+                            <option value="exclusive">Exclusive</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase">Taxable Value</label>
+                          <div className="h-9 bg-slate-100 rounded-lg px-2 flex items-center font-mono font-bold text-slate-800 text-xs">
+                            ₹{item.taxable_value || 0}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase">GST Amount</label>
+                          <div className="h-9 bg-slate-100 rounded-lg px-2 flex items-center font-mono font-bold text-indigo-600 text-xs">
+                            ₹{item.total_gst || 0}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 uppercase">Total Value</label>
+                          <div className="h-9 bg-slate-100 rounded-lg px-2 flex items-center font-mono font-black text-slate-900 text-xs">
+                            ₹{item.productValue || 0}
+                          </div>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -666,29 +723,31 @@ export default function EditPurchaseBillPage() {
               )}
             </div>
 
-            {/* BILL TOTAL SUMMARY */}
-            <div className="bg-slate-900 text-white p-5 rounded-2xl space-y-2 text-xs font-bold">
-              <div className="flex justify-between"><span>Total Products Value:</span> <span>₹{totalProductValue.toFixed(2)}</span></div>
-              <div className="flex justify-between"><span>Operating Expenses:</span> <span>₹{Number(totalExpenses).toFixed(2)}</span></div>
-              <div className="border-t border-slate-700 pt-2 flex justify-between font-black text-emerald-400 text-sm">
-                <span>Revised Bill Total:</span> <span>₹{(totalProductValue + Number(totalExpenses)).toFixed(2)}</span>
+            {/* BILL TOTAL SUMMARY FOOTER */}
+            <div className="p-4 bg-slate-50 rounded-2xl border flex flex-col sm:flex-row justify-between items-center gap-3">
+              <div>
+                <p className="text-xs font-bold text-slate-500">Total Expenses: <strong className="text-slate-900">₹{totalExpenses.toFixed(2)}</strong></p>
+              </div>
+              <div className="text-right">
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider mr-3">Final Purchase Bill Total:</span>
+                <span className="text-xl font-black font-mono text-emerald-600">₹{finalBillTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
               </div>
             </div>
 
-            <div className="flex justify-end gap-3 pt-3 border-t">
+            <div className="pt-4 border-t flex justify-end gap-3">
               <button
                 type="button"
                 onClick={() => router.push(`/dashboard/stock/bills/${billId}`)}
-                className="px-5 py-3 border rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                className="px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs rounded-2xl transition cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-black shadow-md cursor-pointer flex items-center gap-1.5"
+                className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs rounded-2xl shadow-lg transition cursor-pointer flex items-center gap-2"
               >
-                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Save Changes
+                {submitting && <Loader2 className="w-4 h-4 animate-spin" />} Save Purchase Bill
               </button>
             </div>
           </form>
@@ -696,12 +755,12 @@ export default function EditPurchaseBillPage() {
 
         {/* CATALOG MODAL */}
         {catalogModalOpen && (
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-200 space-y-4 text-xs max-h-[85vh] overflow-y-auto">
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl space-y-4">
               <div className="flex justify-between items-center border-b pb-3">
-                <h3 className="text-base font-black text-slate-900">Select Product from Catalog</h3>
+                <h3 className="text-sm font-black text-slate-900">Select Product from Catalog</h3>
                 <button onClick={() => setCatalogModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
-                  ✕
+                  <X className="w-5 h-5" />
                 </button>
               </div>
 
@@ -709,141 +768,102 @@ export default function EditPurchaseBillPage() {
                 <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Search products..."
+                  placeholder="Search by product name or barcode..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold outline-none"
+                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-blue-600"
                 />
               </div>
 
-              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                {filteredCatalog.map((prod) => (
-                  <div key={prod.id} className="p-3 bg-slate-50 hover:bg-blue-50 rounded-2xl border flex justify-between items-center transition cursor-pointer" onClick={() => handleAddProductFromCatalog(prod)}>
-                    <div>
-                      <p className="font-extrabold text-slate-900 text-xs">{prod.name}</p>
-                      <p className="text-[10px] text-slate-400">Barcode: {prod.barcode || "N/A"} • Stock: {prod.stock_quantity} {prod.unit}</p>
+              <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
+                {filteredCatalog.length === 0 ? (
+                  <p className="p-8 text-center text-xs text-slate-400">No products found.</p>
+                ) : (
+                  filteredCatalog.map((prod) => (
+                    <div
+                      key={prod.id}
+                      onClick={() => handleAddProductFromCatalog(prod)}
+                      className="p-3.5 bg-slate-50 hover:bg-blue-50 border border-slate-200 hover:border-blue-200 rounded-2xl flex justify-between items-center cursor-pointer transition"
+                    >
+                      <div>
+                        <h4 className="font-extrabold text-slate-900 text-xs">{prod.name}</h4>
+                        <p className="text-[11px] text-slate-400 font-mono">Barcode: {prod.barcode || "N/A"} | Stock: {prod.stock_quantity ?? 0}</p>
+                      </div>
+                      <span className="text-xs font-black text-blue-600">Select ➔</span>
                     </div>
-                    <span className="px-3 py-1.5 bg-blue-600 text-white font-bold rounded-xl text-[11px]">Select</span>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
           </div>
         )}
 
-        {/* CREATE NEW PRODUCT INLINE MODAL */}
+        {/* CREATE PRODUCT MODAL */}
         {createProductModalOpen && (
-          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-200 space-y-4 text-xs max-h-[85vh] overflow-y-auto">
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
               <div className="flex justify-between items-center border-b pb-3">
-                <h3 className="text-base font-black text-slate-900">Create & Link New Product</h3>
+                <h3 className="text-sm font-black text-slate-900">Create & Link New Product</h3>
                 <button onClick={() => setCreateProductModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
-                  ✕
+                  <X className="w-5 h-5" />
                 </button>
               </div>
 
               <div className="space-y-3">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Product Name *</label>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Product Name *</label>
                   <input
                     type="text"
                     required
-                    placeholder="e.g. Premium Butter 500g"
                     value={newProdName}
                     onChange={(e) => setNewProdName(e.target.value)}
-                    className="w-full h-11 bg-slate-50 border border-slate-200 rounded-xl px-3 font-semibold text-slate-900 outline-none focus:border-blue-600"
+                    className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 text-xs font-bold"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">Barcode / SKU</label>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Purchase Price per Unit (₹)</label>
                   <input
-                    type="text"
-                    placeholder="Optional barcode..."
-                    value={newProdBarcode}
-                    onChange={(e) => setNewProdBarcode(e.target.value)}
-                    className="w-full h-11 bg-slate-50 border border-slate-200 rounded-xl px-3 font-semibold text-slate-900 outline-none focus:border-blue-600"
+                    type="number"
+                    step="any"
+                    min="0"
+                    required
+                    value={newProdPurchasePrice}
+                    onChange={(e) => setNewProdPurchasePrice(Number(e.target.value))}
+                    className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 text-xs font-bold"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Category</label>
-                    <select
-                      value={newProdCategory}
-                      onChange={(e) => setNewProdCategory(e.target.value)}
-                      className="w-full h-11 bg-slate-50 border border-slate-200 rounded-xl px-3 font-semibold text-slate-900 outline-none focus:border-blue-600"
-                    >
-                      <option value="Grocery">Grocery</option>
-                      <option value="Dairy">Dairy</option>
-                      <option value="Bakery">Bakery</option>
-                      <option value="Grains">Grains</option>
-                      <option value="Beverages">Beverages</option>
-                      <option value="Snacks">Snacks</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Unit</label>
-                    <select
-                      value={newProdUnit}
-                      onChange={(e) => setNewProdUnit(e.target.value)}
-                      className="w-full h-11 bg-slate-50 border border-slate-200 rounded-xl px-3 font-semibold text-slate-900 outline-none focus:border-blue-600"
-                    >
-                      <option value="Piece">Piece</option>
-                      <option value="Kg">Kg</option>
-                      <option value="Gram">Gram</option>
-                      <option value="Packet">Packet</option>
-                      <option value="Bottle">Bottle</option>
-                      <option value="Box">Box</option>
-                      <option value="Bag">Bag</option>
-                    </select>
-                  </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Selling Price per Unit (₹)</label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    required
+                    value={newProdSellingPrice}
+                    onChange={(e) => setNewProdSellingPrice(Number(e.target.value))}
+                    className="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 text-xs font-bold"
+                  />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Purchase Price (₹)</label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={newProdPurchasePrice}
-                      onChange={(e) => setNewProdPurchasePrice(Number(e.target.value))}
-                      className="w-full h-11 bg-slate-50 border border-slate-200 rounded-xl px-3 font-semibold text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Selling Price (₹)</label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={newProdSellingPrice}
-                      onChange={(e) => setNewProdSellingPrice(Number(e.target.value))}
-                      className="w-full h-11 bg-slate-50 border border-slate-200 rounded-xl px-3 font-semibold text-slate-900 outline-none focus:border-blue-600"
-                    />
-                  </div>
+                <div className="flex gap-2 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setCreateProductModalOpen(false)}
+                    className="flex-1 py-3 bg-slate-100 text-slate-700 font-bold rounded-xl text-xs"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={creatingProduct}
+                    onClick={handleSaveAndLinkNewProduct}
+                    className="flex-1 py-3 bg-blue-600 text-white font-black rounded-xl text-xs shadow-md flex items-center justify-center gap-2"
+                  >
+                    {creatingProduct && <Loader2 className="w-4 h-4 animate-spin" />} Save & Link Product
+                  </button>
                 </div>
-              </div>
-
-              <div className="flex justify-end gap-3 pt-3 border-t">
-                <button
-                  type="button"
-                  onClick={() => setCreateProductModalOpen(false)}
-                  className="px-4 py-2.5 border rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={creatingProduct}
-                  onClick={handleSaveAndLinkNewProduct}
-                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black shadow-md cursor-pointer flex items-center gap-1.5"
-                >
-                  {creatingProduct ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Save & Link Product
-                </button>
               </div>
             </div>
           </div>

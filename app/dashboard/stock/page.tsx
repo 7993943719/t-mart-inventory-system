@@ -247,24 +247,7 @@ export default function StockPage() {
 
       setProducts(prodsRes.data || []);
       setMovements(movementsRes.data || []);
-      if (billsDataRes.data) {
-        const genNo = (bills: any[]) => {
-          if (!bills || bills.length === 0) return "INV-001";
-          let maxNum = 0;
-          for (const b of bills) {
-            const inv = b.invoice_no || "";
-            const match = inv.match(/(\d+)/);
-            if (match) {
-              const num = parseInt(match[1], 10);
-              if (!isNaN(num) && num > maxNum) maxNum = num;
-            }
-          }
-          return `INV-${String(maxNum + 1).padStart(3, "0")}`;
-        };
-        setInvoiceNo(genNo(billsDataRes.data));
-      } else {
-        setInvoiceNo("INV-001");
-      }
+      setInvoiceNo("");
     } catch (err: any) {
       console.error("Failed to load inventory data", err);
       setErrorMsg(err.message || "Failed to load inventory.");
@@ -561,7 +544,7 @@ export default function StockPage() {
       const { data: rpcResult, error: rpcError } = await supabase.rpc("confirm_purchase_bill", {
         p_business_id: businessId,
         p_supplier_name: supplierName.trim() || "Unknown Vendor",
-        p_invoice_no: invoiceNo.trim() || "INV-001",
+        p_invoice_no: invoiceNo.trim() || "",
         p_invoice_date: invoiceDate || new Date().toISOString().split("T")[0],
         p_allocation_method: allocationMethod,
         p_total_expenses: Number(totalExpenses.toFixed(2)),

@@ -963,7 +963,10 @@ export default function SalesPage() {
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
                       {finalFilteredPurchases.map((bill) => {
-                        const billNo = bill.invoice_no || bill.invoice_number || bill.bill_no || "INV-001";
+                        const billNo = bill.internal_bill_number || "Number pending";
+                        const rawInv = (bill.invoice_no || "").trim();
+                        const isLegacyFallback = /^INV-\d+$/i.test(rawInv);
+                        const supplierRef = rawInv && !isLegacyFallback ? `Supplier Ref: ${rawInv}` : "";
                         const supplier = bill.supplier_name || "Supplier";
                         const tot = Number(bill.total_amount || 0);
                         const paid = Number(bill.paid_amount || 0);
@@ -972,7 +975,7 @@ export default function SalesPage() {
 
                         return (
                           <tr key={bill.id} className="hover:bg-slate-50/80">
-                            <td className="p-4 font-mono font-black text-slate-900">{billNo}</td>
+                            <td className="p-4 font-mono font-black text-slate-900">{billNo}{supplierRef && <span className="text-[10px] text-slate-500 font-normal block">{supplierRef}</span>}</td>
                             <td className="p-4 text-slate-500">{new Date(bill.invoice_date || bill.created_at).toLocaleDateString()}</td>
                             <td className="p-4 font-bold text-slate-900">{supplier}</td>
                             <td className="p-4 text-right font-black text-slate-900">₹{tot.toFixed(2)}</td>
