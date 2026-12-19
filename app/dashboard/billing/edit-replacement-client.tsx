@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useState, useEffect, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
@@ -270,7 +270,11 @@ export default function EditReplacementClient({
   const taxRate = initialSubtotal > 0 && initialTax > 0 ? initialTax / initialSubtotal : 0.00;
   const estimatedTax = Number((subtotal * taxRate).toFixed(2));
   const validDiscount = Number.isFinite(discount) && discount >= 0 ? Math.min(discount, subtotal) : 0;
-  const estimatedGrandTotal = Math.max(0, subtotal - validDiscount + estimatedTax);
+  const unroundedGrandTotal = Math.max(0, subtotal - validDiscount + estimatedTax);
+  const actualAmount = unroundedGrandTotal;
+  const estimatedGrandTotal = Math.round(actualAmount);
+  const roundOff = Number((estimatedGrandTotal - actualAmount).toFixed(2));
+
   const totalPaidSoFar = Math.max(0, paidAmount);
   const balanceDue = Math.max(0, estimatedGrandTotal - totalPaidSoFar);
   const customerCredit = Math.max(0, totalPaidSoFar - estimatedGrandTotal);
@@ -374,7 +378,7 @@ export default function EditReplacementClient({
           <h2 className="text-xl font-bold text-gray-900">Edit Bill & Product Replacement</h2>
           <p className="text-xs text-gray-500">
             {invoiceNumber ? `Bill No: ${invoiceNumber}` : `Invoice ID: ${saleId}`}
-            {invoiceDate ? ` • Date: ${new Date(invoiceDate).toLocaleDateString()}` : ""}
+            {invoiceDate ? ` â€¢ Date: ${new Date(invoiceDate).toLocaleDateString()}` : ""}
           </p>
         </div>
       </div>
@@ -465,7 +469,7 @@ export default function EditReplacementClient({
                     </p>
                     <p className="text-xs text-gray-600">
                       GST Rate: {hasGst ? `${parsedGstRate}%` : "No GST"}
-                      {hasGst ? ` • ${isGstInclusive ? "Inclusive" : "Exclusive"}` : ""}
+                      {hasGst ? ` â€¢ ${isGstInclusive ? "Inclusive" : "Exclusive"}` : ""}
                     </p>
                     <p className="text-xs font-semibold text-emerald-700">
                       GST Amount: ₹{displayedGstAmount.toFixed(2)}
@@ -560,7 +564,7 @@ export default function EditReplacementClient({
                 onClick={() => setReplaceModalOpen(false)}
                 className="text-gray-400 hover:text-gray-600 text-lg font-bold"
               >
-                ✕
+                âœ•
               </button>
             </div>
 
@@ -771,3 +775,4 @@ export default function EditReplacementClient({
     </div>
   );
 }
+
