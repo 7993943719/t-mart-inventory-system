@@ -878,6 +878,7 @@ export default function SalesPage() {
                         const billNo = sale.invoice_number || sale.bill_no || "BILL-0000";
                         const cust = sale.customer_name || "Walk-in Customer";
                         const { total, status } = getSalePaymentState(sale);
+                        const viewLabel = status === "PAID" ? "View" : "View / Pay";
 
                         return (
                           <tr key={sale.id} className="hover:bg-slate-50/80">
@@ -898,7 +899,13 @@ export default function SalesPage() {
                                 onClick={() => handleViewBill(sale)}
                                 className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 font-extrabold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1"
                               >
-                                <Eye className="w-3.5 h-3.5" /> View / Pay
+                                <Eye className="w-3.5 h-3.5" /> {viewLabel}
+                              </button>
+                              <button
+                                onClick={() => router.push(`/dashboard/billing?editSaleId=${sale.id}`)}
+                                className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-extrabold rounded-xl text-xs transition cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <Edit className="w-3.5 h-3.5" /> Edit
                               </button>
                               <button
                                 onClick={() => handlePrint(sale, [])}
