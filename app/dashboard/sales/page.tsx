@@ -125,6 +125,7 @@ export default function SalesPage() {
   const [supabase] = useState(() => createClient());
   const [sales, setSales] = useState<any[]>([]);
   const [purchaseBills, setPurchaseBills] = useState<any[]>([]);
+  const [purchasePaymentsMap, setPurchasePaymentsMap] = useState<{ [billId: string]: number }>({});
   const [loading, setLoading] = useState(true);
   const [businessName, setBusinessName] = useState("TWEB");
   const [userName, setUserName] = useState("Admin");
@@ -195,6 +196,7 @@ export default function SalesPage() {
 
       let salesQuery = supabase.from("sales").select("*").order("created_at", { ascending: false });
       let purchaseQuery = supabase.from("purchase_bills").select("*").order("invoice_date", { ascending: false });
+      let purchasePayQuery = supabase.from("purchase_payments").select("purchase_bill_id, amount").eq("business_id", bizId);
 
       if (userRole.toLowerCase() === "billing") {
         salesQuery = salesQuery.eq("business_id", bizId).eq("user_id", user.id);
@@ -204,16 +206,32 @@ export default function SalesPage() {
         purchaseQuery = purchaseQuery.eq("business_id", bizId);
       }
 
-      const [{ data: salesData, error: salesErr }, { data: purchaseData, error: purchaseErr }] = await Promise.all([
+      const [
+        { data: salesData, error: salesErr },
+        { data: purchaseData, error: purchaseErr },
+        { data: purchasePayData, error: purchasePayErr }
+      ] = await Promise.all([
         salesQuery,
         purchaseQuery,
+        purchasePayQuery,
       ]);
 
       if (salesErr) throw salesErr;
       if (purchaseErr) throw purchaseErr;
+      if (purchasePayErr) {
+        throw new Error("Could not load purchase payment ledger: " + purchasePayErr.message);
+      }
+
+      const payMap: { [billId: string]: number } = {};
+      (purchasePayData || []).forEach((p: any) => {
+        if (p.purchase_bill_id) {
+          payMap[p.purchase_bill_id] = (payMap[p.purchase_bill_id] || 0) + Number(p.amount || 0);
+        }
+      });
 
       setSales(salesData || []);
       setPurchaseBills(purchaseData || []);
+      setPurchasePaymentsMap(payMap);
     } catch (err: any) {
       console.error("Failed to load bills", err);
       setErrorMsg(err.message || "Failed to load bills.");
@@ -298,12 +316,18 @@ export default function SalesPage() {
     return true;
   });
 
+  const getPurchaseBillState = (b: any) => {
+    const tot = Number(b.total_amount || 0) + Number(b.total_expenses || 0);
+    const ledgerPaid = purchasePaymentsMap[b.id];
+    const paid = ledgerPaid !== undefined && ledgerPaid !== null ? ledgerPaid : Number(b.paid_amount || 0);
+    const bal = Math.max(0, Number((tot - paid).toFixed(2)));
+    const st = bal <= 0 || paid >= tot ? "PAID" : paid > 0 ? "PARTIALLY PAID" : "UNPAID";
+    return { tot, paid, bal, st };
+  };
+
   const finalFilteredPurchases = periodFilteredPurchases.filter((b) => {
     if (statusFilterTab === "ALL") return true;
-    const tot = Number(b.total_amount || 0);
-    const paid = Number(b.paid_amount || 0);
-    const bal = Number((b.balance_due ?? (tot - paid)) || 0);
-    const st = bal <= 0 || paid >= tot ? "PAID" : paid > 0 ? "PARTIALLY PAID" : "UNPAID";
+    const { st } = getPurchaseBillState(b);
     return st === statusFilterTab;
   });
 
@@ -312,12 +336,10 @@ export default function SalesPage() {
   let purchaseOutstandingAmount = 0;
 
   finalFilteredPurchases.forEach((b) => {
-    const tot = Number(b.total_amount || 0);
-    const paid = Number(b.paid_amount || 0);
-    const bal = Number((b.balance_due ?? (tot - paid)) || 0);
+    const { tot, paid, bal } = getPurchaseBillState(b);
     purchaseTotalAmount += tot;
     purchasePaidAmount += paid;
-    purchaseOutstandingAmount += bal > 0 ? bal : (tot - paid > 0 ? tot - paid : 0);
+    purchaseOutstandingAmount += bal;
   });
 
   const isAdminOrOwner =
@@ -968,17 +990,21 @@ export default function SalesPage() {
                         const isLegacyFallback = /^INV-\d+$/i.test(rawInv);
                         const supplierRef = rawInv && !isLegacyFallback ? `Supplier Ref: ${rawInv}` : "";
                         const supplier = bill.supplier_name || "Supplier";
-                        const tot = Number(bill.total_amount || 0);
-                        const paid = Number(bill.paid_amount || 0);
-                        const bal = Number((bill.balance_due ?? (tot - paid)) || 0);
-                        const status = bal <= 0 || paid >= tot ? "PAID" : paid > 0 ? "PARTIALLY PAID" : "UNPAID";
+                        const { tot, paid, bal, st: status } = getPurchaseBillState(bill);
 
                         return (
                           <tr key={bill.id} className="hover:bg-slate-50/80">
                             <td className="p-4 font-mono font-black text-slate-900">{billNo}{supplierRef && <span className="text-[10px] text-slate-500 font-normal block">{supplierRef}</span>}</td>
                             <td className="p-4 text-slate-500">{new Date(bill.invoice_date || bill.created_at).toLocaleDateString()}</td>
                             <td className="p-4 font-bold text-slate-900">{supplier}</td>
-                            <td className="p-4 text-right font-black text-slate-900">₹{tot.toFixed(2)}</td>
+                            <td className="p-4 text-right font-black text-slate-900">
+                              ₹{tot.toFixed(2)}
+                              {paid > 0 && (
+                                <span className="text-[10px] text-slate-500 font-normal block">
+                                  Paid: ₹{paid.toFixed(2)} {bal > 0 ? `(Due: ₹${bal.toFixed(2)})` : "(Fully Paid)"}
+                                </span>
+                              )}
+                            </td>
                             <td className="p-4 text-center">
                               <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${
                                 status === "PAID" ? "bg-emerald-100 text-emerald-700" :
