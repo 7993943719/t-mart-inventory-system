@@ -879,10 +879,14 @@ export default function GstDashboardPage() {
                           bGst = 0;
                         }
 
+                        const rawInv = (bill.invoice_no || bill.invoice_number || "").trim();
+                        const isLegacyFallback = /^INV-\d+$/i.test(rawInv) && (!bill.internal_bill_number || rawInv === bill.internal_bill_number);
+                        const displaySupplierInv = rawInv && !isLegacyFallback ? rawInv : "Not Provided";
+
                         return (
                           <tr key={bill.id} className="hover:bg-slate-50/80">
                             <td className="p-3 font-mono font-black text-slate-900">
-                              {bill.invoice_number || bill.invoice_no || bill.bill_no || "BILL-0000"}
+                              {displaySupplierInv}
                               {isUnverified && (
                                 <span className="ml-1.5 px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded text-[9px] font-black uppercase" title="Missing saved purchase tax data.">
                                   Requires Review
