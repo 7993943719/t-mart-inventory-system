@@ -328,6 +328,7 @@ export default function StockPage() {
         mrp: 0,
         matchedProduct: null,
         status: "Needs Review",
+        gst_percentage: 18,
       },
     ]);
   };
@@ -363,6 +364,7 @@ export default function StockPage() {
             mrp: Number(prod.mrp || prod.selling_price || 0),
             matchedProduct: prod,
             status: "Matched",
+            gst_percentage: prod.gst_percentage ?? 18,
           },
         ];
       }
@@ -463,6 +465,7 @@ export default function StockPage() {
           matchedProduct: match.product,
           matchType: match.matchType,
           status: match.product ? "Matched" : "Needs Review",
+          gst_percentage: match.product?.gst_percentage ?? 18,
         };
       });
 
@@ -524,6 +527,7 @@ export default function StockPage() {
           allocatedExpense: Number(item.allocatedExpense || 0),
           productValue: Number(item.productValue || 0),
           weight: Number(item.weight || item.net_weight || item.unit_weight || 0),
+          gst_percentage: Number(item.gst_percentage ?? 18),
         }));
 
       if (matchedItems.length === 0) {
@@ -1080,7 +1084,7 @@ export default function StockPage() {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-1 text-[11px]">
+                      <div className="grid grid-cols-2 sm:grid-cols-7 gap-2 pt-1 text-[11px]">
                         <div>
                           <span className="text-slate-400 block mb-0.5">Qty</span>
                           <input
@@ -1089,6 +1093,19 @@ export default function StockPage() {
                             value={item.quantity}
                             onChange={(e) => updateOcrItemField(idx, "quantity", Number(e.target.value))}
                             className="w-full bg-white border rounded-xl px-2.5 py-1.5 font-bold outline-none h-10"
+                          />
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block mb-0.5">GST (%)</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max="100"
+                            value={item.gst_percentage !== undefined && item.gst_percentage !== null ? item.gst_percentage : 18}
+                            onChange={(e) => updateOcrItemField(idx, "gst_percentage", e.target.value === "" ? 0 : Number(e.target.value))}
+                            className="w-full bg-white border rounded-xl px-2.5 py-1.5 font-bold outline-none h-10"
+                            placeholder="18"
                           />
                         </div>
                         <div>

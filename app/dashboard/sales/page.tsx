@@ -158,6 +158,11 @@ export default function SalesPage() {
   const [saleToDelete, setSaleToDelete] = useState<any | null>(null);
   const [submittingDelete, setSubmittingDelete] = useState(false);
 
+  // Delete Purchase Bill Confirmation Modal
+  const [deletePurchaseModalOpen, setDeletePurchaseModalOpen] = useState(false);
+  const [purchaseToDelete, setPurchaseToDelete] = useState<any | null>(null);
+  const [submittingPurchaseDelete, setSubmittingPurchaseDelete] = useState(false);
+
   // Toast messages
   const [successMsg, setSuccessMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -195,7 +200,7 @@ export default function SalesPage() {
       if (prof?.full_name) setUserName(prof.full_name);
 
       let salesQuery = supabase.from("sales").select("*").order("created_at", { ascending: false });
-      let purchaseQuery = supabase.from("purchase_bills").select("*").order("invoice_date", { ascending: false });
+      let purchaseQuery = supabase.from("purchase_bills").select("*").neq("status", "deleted").order("invoice_date", { ascending: false });
       let purchasePayQuery = supabase.from("purchase_payments").select("purchase_bill_id, amount").eq("business_id", bizId);
 
       if (userRole.toLowerCase() === "billing") {
@@ -499,6 +504,40 @@ export default function SalesPage() {
       setTimeout(() => setErrorMsg(""), 4000);
     } finally {
       setSubmittingDelete(false);
+    }
+  };
+
+  const confirmDeletePurchaseBill = (bill: any) => {
+    setErrorMsg("Purchase bill deletion is temporarily disabled during backend verification.");
+    window.setTimeout(() => setErrorMsg(""), 4000);
+  };
+
+  const handleConfirmDeletePurchaseBill = async () => {
+    if (!purchaseToDelete || !activeBizId) return;
+    setSubmittingPurchaseDelete(true);
+    setErrorMsg("");
+    setSuccessMsg("");
+    try {
+      const idempotencyKey = crypto.randomUUID();
+      const { data: rpcResult, error: rpcError } = await supabase.rpc("delete_purchase_bill", {
+        p_business_id: purchaseToDelete.business_id || activeBizId,
+        p_bill_id: purchaseToDelete.id,
+        p_idempotency_key: idempotencyKey,
+      });
+
+      if (rpcError) throw new Error(rpcError.message);
+      if (rpcResult && rpcResult.error) throw new Error(rpcResult.error);
+
+      setSuccessMsg("Purchase bill deleted successfully!");
+      setDeletePurchaseModalOpen(false);
+      setPurchaseToDelete(null);
+      await loadData();
+      window.setTimeout(() => setSuccessMsg(""), 4000);
+    } catch (err: any) {
+      console.error("Failed to delete purchase bill:", err);
+      setErrorMsg(err.message || "Failed to delete purchase bill.");
+    } finally {
+      setSubmittingPurchaseDelete(false);
     }
   };
 
@@ -1039,6 +1078,15 @@ export default function SalesPage() {
                               >
                                 <Edit className="w-3.5 h-3.5" /> Edit
                               </button>
+                              {false && isAdminOrOwner && (
+                                <button
+                                  onClick={() => confirmDeletePurchaseBill(bill)}
+                                  className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl transition cursor-pointer inline-flex items-center justify-center"
+                                  title="Delete Purchase Bill"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
                             </td>
                           </tr>
                         );
@@ -1248,6 +1296,45 @@ export default function SalesPage() {
                   className="flex-1 py-3 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-2xl text-xs shadow-md flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {submittingDelete && <Loader2 className="w-4 h-4 animate-spin" />} Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* PURCHASE BILL DELETE CONFIRMATION MODAL */}
+        {deletePurchaseModalOpen && purchaseToDelete && (
+          <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center animate-in fade-in zoom-in duration-200">
+              <div className="w-12 h-12 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mx-auto">
+                <AlertCircle className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-black text-slate-900">Delete Purchase Bill</h3>
+              <div className="text-xs text-slate-600 font-medium space-y-1 text-left">
+                <p className="text-center mb-2">Are you sure you want to delete this purchase bill?</p>
+                <div className="bg-slate-50 p-3 rounded-xl border space-y-1 font-mono text-[11px]">
+                  <div><strong>Bill No:</strong> {purchaseToDelete.internal_bill_number || "Number pending"}</div>
+                  <div><strong>Supplier:</strong> {purchaseToDelete.supplier_name || "Supplier"}</div>
+                  <div><strong>Total:</strong> ₹{Number(purchaseToDelete.total_amount || 0).toFixed(2)}</div>
+                  <div><strong>Status:</strong> {purchaseToDelete.status === "stock_added" ? "Stock Added (Will be reversed)" : "Pending Stock"}</div>
+                </div>
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDeletePurchaseModalOpen(false)}
+                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-2xl text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingPurchaseDelete}
+                  onClick={handleConfirmDeletePurchaseBill}
+                  className="flex-1 py-3 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-2xl text-xs shadow-md flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {submittingPurchaseDelete && <Loader2 className="w-4 h-4 animate-spin" />} Confirm Delete
                 </button>
               </div>
             </div>

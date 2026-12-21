@@ -23,6 +23,7 @@ export default function BillReviewPage() {
 
   // Map of product_id -> new selling price string
   const [sellingPrices, setSellingPrices] = useState<{ [productId: string]: string }>({});
+  const [productGstRates, setProductGstRates] = useState<{ [productId: string]: string }>({});
 
   // Expiry & Batch tracking states per product ID
   const [productFlags, setProductFlags] = useState<{ [productId: string]: { track_expiry: boolean; name: string } }>({});
@@ -58,6 +59,7 @@ export default function BillReviewPage() {
       // Initialize selling prices and expiry flags state from bill items
       if (billData && billData.items && memberships && memberships.length > 0) {
         const initialPrices: { [key: string]: string } = {};
+        const initialGst: { [key: string]: string } = {};
         const initialFlags: { [key: string]: { track_expiry: boolean; name: string } } = {};
 
         const activeBizId = memberships[0].business_id || memberships[0].businesses?.id;
@@ -71,12 +73,19 @@ export default function BillReviewPage() {
           const prodData = prodMap.get(prodId);
 
           initialPrices[prodId] = prodData?.selling_price ? String(prodData.selling_price) : String(Number(item.landedCostPerUnit || item.purchase_price || 0) * 1.25);
+
+          const billItemGst = item.gst_percentage !== undefined && item.gst_percentage !== null ? Number(item.gst_percentage) : null;
+          const prodCatalogGst = prodData?.gst_percentage !== undefined && prodData?.gst_percentage !== null ? Number(prodData.gst_percentage) : null;
+          const resolvedGst = billItemGst !== null && !isNaN(billItemGst) ? billItemGst : (prodCatalogGst !== null && !isNaN(prodCatalogGst) ? prodCatalogGst : 18);
+          initialGst[prodId] = String(resolvedGst);
+
           initialFlags[prodId] = {
             track_expiry: Boolean(prodData?.track_expiry),
             name: prodData?.name || item.name,
           };
         }
         setSellingPrices(initialPrices);
+        setProductGstRates(initialGst);
         setProductFlags(initialFlags);
       }
     } catch (err: any) {
@@ -159,6 +168,17 @@ export default function BillReviewPage() {
 
       if (rpcError) throw new Error(rpcError.message);
       if (rpcResult && rpcResult.error) throw new Error(rpcResult.error);
+
+      for (const prodId of Object.keys(productGstRates)) {
+        const gstVal = Number(productGstRates[prodId]);
+        if (!isNaN(gstVal) && gstVal >= 0 && gstVal <= 100) {
+          await supabase
+            .from("products")
+            .update({ gst_percentage: gstVal })
+            .eq("id", prodId)
+            .eq("business_id", business.id);
+        }
+      }
 
       setSuccessMsg("Stock added, batches created, and prices updated successfully!");
       setTimeout(() => {
@@ -259,8 +279,14 @@ export default function BillReviewPage() {
               const allocExp = Number(item.allocatedExpense || 0);
               const sellPriceStr = sellingPrices[item.product_id] ?? "";
               const sellPrice = Number(sellPriceStr) || 0;
-              const profitPerUnit = sellPrice - landedCost;
-              const margin = sellPrice > 0 ? (profitPerUnit / sellPrice) * 100 : 0;
+              const gstRate = Number(productGstRates[item.product_id] ?? 18) || 0;
+              const inclusivePrice = sellPrice;
+              const taxablePrice = gstRate > 0 ? (inclusivePrice * 100) / (100 + gstRate) : inclusivePrice;
+              const gstAmount = inclusivePrice - taxablePrice;
+              const cgst = gstAmount / 2;
+              const sgst = gstAmount / 2;
+              const profitPerUnit = taxablePrice - landedCost;
+              const margin = taxablePrice > 0 ? (profitPerUnit / taxablePrice) * 100 : 0;
               const isTracked = Boolean(productFlags[item.product_id]?.track_expiry);
 
               return (
@@ -283,9 +309,23 @@ export default function BillReviewPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t">
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t">
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">New Selling Price (₹)</label>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">GST Rate (%)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max="100"
+                        disabled={isAlreadyAdded || submitting}
+                        value={productGstRates[item.product_id] ?? "18"}
+                        onChange={(e) => setProductGstRates((prev) => ({ ...prev, [item.product_id]: e.target.value }))}
+                        className="w-full h-10 px-3 border border-slate-300 rounded-xl bg-white font-black text-slate-900 outline-none focus:border-blue-600 disabled:bg-slate-100"
+                        placeholder="18"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Selling Price (Incl. GST ₹)</label>
                       <input
                         type="number"
                         step="0.01"
@@ -299,7 +339,7 @@ export default function BillReviewPage() {
                     </div>
 
                     <div className="p-2.5 bg-white rounded-xl border border-slate-200 flex flex-col justify-center">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase">Profit / Unit</span>
+                      <span className="text-[10px] font-bold text-slate-400 uppercase">Tax-Excl. Profit</span>
                       <span className={`font-black text-xs ${profitPerUnit >= 0 ? "text-emerald-600" : "text-rose-600"}`}>
                         ₹{profitPerUnit.toFixed(2)}
                       </span>
@@ -311,6 +351,12 @@ export default function BillReviewPage() {
                         {margin.toFixed(1)}%
                       </span>
                     </div>
+                  </div>
+
+                  <div className="p-3 bg-white rounded-xl border border-slate-200 text-[11px] space-y-1 text-slate-600">
+                    <div className="flex justify-between"><span>Selling Price (GST-Inclusive):</span> <strong className="text-slate-900 font-mono">₹{inclusivePrice.toFixed(2)}</strong></div>
+                    <div className="flex justify-between"><span>Taxable Value:</span> <strong className="text-slate-900 font-mono">₹{taxablePrice.toFixed(2)}</strong></div>
+                    <div className="flex justify-between"><span>GST Amount ({gstRate}%):</span> <strong className="text-indigo-600 font-mono">₹{gstAmount.toFixed(2)} (CGST: ₹{cgst.toFixed(2)} | SGST: ₹{sgst.toFixed(2)})</strong></div>
                   </div>
 
                   {/* BATCH & EXPIRY INPUTS IF TRACKED */}
