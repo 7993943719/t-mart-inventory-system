@@ -37,7 +37,8 @@ export async function signup(formData: FormData) {
   const supabase = await createClient();
 
   const fullName = String(formData.get("full_name") ?? "").trim();
-  const email = String(formData.get("email") ?? "").trim();
+  const rawEmail = String(formData.get("email") ?? "");
+  const email = rawEmail.trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
   const confirmPassword = String(formData.get("confirm_password") ?? "");
 
@@ -46,7 +47,7 @@ export async function signup(formData: FormData) {
   }
 
   const { data, error } = await supabase.auth.signUp({
-    email: email.trim(),
+    email: email,
     password: password,
     options: {
       data: {
@@ -55,12 +56,24 @@ export async function signup(formData: FormData) {
     },
   });
 
-  console.log("SIGNUP EMAIL:", email.trim());
+  console.log("SIGNUP EMAIL:", email);
   console.log("SIGNUP ERROR:", error);
   console.log("SIGNUP USER:", data?.user);
   console.log("SIGNUP SESSION:", !!data?.session);
 
+  if (data?.user && data?.user.identities && data?.user.identities.length === 0) {
+    redirect(`/signup?error=${encodeURIComponent("This email address is already registered. Please log in using your existing account.")}`);
+  }
+
   if (error) {
+    const errMsg = error.message?.toLowerCase() || "";
+    if (
+      errMsg.includes("already registered") ||
+      errMsg.includes("already exists") ||
+      error.code === "user_already_exists"
+    ) {
+      redirect(`/signup?error=${encodeURIComponent("This email address is already registered. Please log in using your existing account.")}`);
+    }
     redirect(`/signup?error=${encodeURIComponent(error.message)}`);
   }
 

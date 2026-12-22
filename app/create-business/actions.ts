@@ -79,5 +79,5 @@ export async function createBusiness(formData: FormData) {
   revalidatePath("/", "layout");
   revalidatePath("/dashboard");
 
-  redirect("/select-plan");
+  redirect("/dashboard");
 }

@@ -241,30 +241,13 @@ export default function StockPage() {
 
       const [prodsRes, movementsRes, billsDataRes] = await Promise.all([
         supabase.rpc("get_business_products", { p_business_id: activeBizId }),
-        supabase.from("stock_movements").select("*").eq("business_id", activeBizId).order("created_at", { ascending: false }).limit(100),
+        supabase.from("stock_movements").select("id, business_id, product_id, quantity_change, movement_type, notes, supplier, reference, movement_date, created_at, created_by").eq("business_id", activeBizId).order("created_at", { ascending: false }).limit(100),
         supabase.from("purchase_bills").select("invoice_no").eq("business_id", activeBizId),
       ]);
 
       setProducts(prodsRes.data || []);
       setMovements(movementsRes.data || []);
-      if (billsDataRes.data) {
-        const genNo = (bills: any[]) => {
-          if (!bills || bills.length === 0) return "INV-001";
-          let maxNum = 0;
-          for (const b of bills) {
-            const inv = b.invoice_no || "";
-            const match = inv.match(/(\d+)/);
-            if (match) {
-              const num = parseInt(match[1], 10);
-              if (!isNaN(num) && num > maxNum) maxNum = num;
-            }
-          }
-          return `INV-${String(maxNum + 1).padStart(3, "0")}`;
-        };
-        setInvoiceNo(genNo(billsDataRes.data));
-      } else {
-        setInvoiceNo("INV-001");
-      }
+      setInvoiceNo("");
     } catch (err: any) {
       console.error("Failed to load inventory data", err);
       setErrorMsg(err.message || "Failed to load inventory.");
@@ -345,6 +328,7 @@ export default function StockPage() {
         mrp: 0,
         matchedProduct: null,
         status: "Needs Review",
+        gst_percentage: 18,
       },
     ]);
   };
@@ -380,6 +364,7 @@ export default function StockPage() {
             mrp: Number(prod.mrp || prod.selling_price || 0),
             matchedProduct: prod,
             status: "Matched",
+            gst_percentage: prod.gst_percentage ?? 18,
           },
         ];
       }
@@ -480,6 +465,7 @@ export default function StockPage() {
           matchedProduct: match.product,
           matchType: match.matchType,
           status: match.product ? "Matched" : "Needs Review",
+          gst_percentage: match.product?.gst_percentage ?? 18,
         };
       });
 
@@ -541,6 +527,7 @@ export default function StockPage() {
           allocatedExpense: Number(item.allocatedExpense || 0),
           productValue: Number(item.productValue || 0),
           weight: Number(item.weight || item.net_weight || item.unit_weight || 0),
+          gst_percentage: Number(item.gst_percentage ?? 18),
         }));
 
       if (matchedItems.length === 0) {
@@ -561,7 +548,7 @@ export default function StockPage() {
       const { data: rpcResult, error: rpcError } = await supabase.rpc("confirm_purchase_bill", {
         p_business_id: businessId,
         p_supplier_name: supplierName.trim() || "Unknown Vendor",
-        p_invoice_no: invoiceNo.trim() || "INV-001",
+        p_invoice_no: invoiceNo.trim() || "",
         p_invoice_date: invoiceDate || new Date().toISOString().split("T")[0],
         p_allocation_method: allocationMethod,
         p_total_expenses: Number(totalExpenses.toFixed(2)),
@@ -774,6 +761,19 @@ export default function StockPage() {
           </div>
         </div>
 
+        {workflowState === "main" && (
+          <div className="hidden">
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              ref={fileInputRef}
+              onChange={handleFileCapture}
+              className="hidden"
+            />
+          </div>
+        )}
+
         {successMsg && (
           <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl text-xs font-bold flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -791,132 +791,6 @@ export default function StockPage() {
         {/* WORKFLOW VIEW: MAIN DASHBOARD */}
         {workflowState === "main" && (
           <div className="space-y-6">
-            {/* SEARCH & FILTERS */}
-            <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="relative flex-1 w-full">
-                <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Search products by name or barcode..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold outline-none focus:border-emerald-600 h-11"
-                />
-              </div>
-
-              <div className="flex gap-2 w-full sm:w-auto">
-                <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-700 outline-none w-full sm:w-auto h-11"
-                >
-                  {categories.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-700 outline-none w-full sm:w-auto h-11"
-                >
-                  <option value="ALL">All Status</option>
-                  <option value="IN_STOCK">In Stock</option>
-                  <option value="LOW_STOCK">Low Stock</option>
-                  <option value="OUT_OF_STOCK">Out of Stock</option>
-                </select>
-              </div>
-            </div>
-
-            {/* PRODUCT STOCK TABLE */}
-            {loading ? (
-              <div className="p-12 text-center text-xs text-slate-400">Loading stock data from Supabase...</div>
-            ) : filteredProducts.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-dashed border-slate-200 p-12 text-center space-y-3 shadow-xs">
-                <Package className="w-10 h-10 text-slate-300 mx-auto" />
-                <h3 className="text-sm font-bold text-slate-800">No products found</h3>
-                <p className="text-xs text-slate-400">Add products to your catalog to track stock.</p>
-              </div>
-            ) : (
-              <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
-                <div className="p-5 border-b border-slate-200 flex justify-between items-center">
-                  <h3 className="font-extrabold text-slate-900 text-base">Product Stock Table</h3>
-                  <span className="text-xs font-bold text-slate-400">{filteredProducts.length} items</span>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs text-slate-600">
-                    <thead className="bg-slate-50 text-[11px] text-slate-500 uppercase border-b border-slate-200">
-                      <tr>
-                        <th className="p-4">Product</th>
-                        <th className="p-4">Barcode</th>
-                        <th className="p-4">Category</th>
-                        <th className="p-4">Current Stock</th>
-                        <th className="p-4">Low Stock Level</th>
-                        <th className="p-4">Status</th>
-                        <th className="p-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredProducts.map((p) => {
-                        const qty = Number(p.stock_quantity || 0);
-                        const min = Number(p.minimum_stock || 10);
-                        const isOut = qty === 0;
-                        const isLow = qty > 0 && qty <= min;
-
-                        return (
-                          <tr key={p.id} className="hover:bg-slate-50">
-                            <td className="p-4 font-extrabold text-slate-900">{p.name}</td>
-                            <td className="p-4 font-mono text-[11px] text-slate-500">{p.barcode || "N/A"}</td>
-                            <td className="p-4">{p.category}</td>
-                            <td className="p-4 font-black text-slate-900">{qty} {p.unit}</td>
-                            <td className="p-4 text-slate-500">{min} {p.unit}</td>
-                            <td className="p-4">
-                              <span className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase ${isOut ? "bg-rose-100 text-rose-700" : isLow ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"}`}>
-                                {isOut ? "Out of Stock" : isLow ? "Low Stock" : "In Stock"}
-                              </span>
-                            </td>
-                            <td className="p-4 text-right space-x-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setViewProduct(p);
-                                  setViewProductModalOpen(true);
-                                }}
-                                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold rounded-xl text-xs transition cursor-pointer"
-                              >
-                                View
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedProduct(p);
-                                  setAddStockModalOpen(true);
-                                }}
-                                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-extrabold rounded-xl text-xs transition cursor-pointer"
-                              >
-                                + Add Stock
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedProduct(p);
-                                  setAddStockModalOpen(true);
-                                }}
-                                className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 font-extrabold rounded-xl text-xs transition cursor-pointer"
-                              >
-                                Adjust Stock
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
             {/* STOCK MOVEMENT HISTORY SECTION */}
             <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
               <div className="flex justify-between items-center">
@@ -1210,7 +1084,7 @@ export default function StockPage() {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-1 text-[11px]">
+                      <div className="grid grid-cols-2 sm:grid-cols-7 gap-2 pt-1 text-[11px]">
                         <div>
                           <span className="text-slate-400 block mb-0.5">Qty</span>
                           <input
@@ -1219,6 +1093,19 @@ export default function StockPage() {
                             value={item.quantity}
                             onChange={(e) => updateOcrItemField(idx, "quantity", Number(e.target.value))}
                             className="w-full bg-white border rounded-xl px-2.5 py-1.5 font-bold outline-none h-10"
+                          />
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block mb-0.5">GST (%)</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max="100"
+                            value={item.gst_percentage !== undefined && item.gst_percentage !== null ? item.gst_percentage : 18}
+                            onChange={(e) => updateOcrItemField(idx, "gst_percentage", e.target.value === "" ? 0 : Number(e.target.value))}
+                            className="w-full bg-white border rounded-xl px-2.5 py-1.5 font-bold outline-none h-10"
+                            placeholder="18"
                           />
                         </div>
                         <div>

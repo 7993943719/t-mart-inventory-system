@@ -16,6 +16,7 @@ import {
   UserCheck,
   Truck,
   Share2,
+  MoreHorizontal,
   Building,
 } from "lucide-react";
 
@@ -25,6 +26,7 @@ interface Props {
   role?: string;
   isOwner?: boolean;
   pageTitle?: string;
+  pageSubtitle?: string;
   onAddProduct?: () => void;
   children: React.ReactNode;
 }
@@ -35,6 +37,7 @@ export function SharedDashboardLayout({
   role = "",
   isOwner: isOwnerProp = false,
   pageTitle = "Dashboard",
+  pageSubtitle,
   onAddProduct,
   children,
 }: Props) {
@@ -61,6 +64,7 @@ export function SharedDashboardLayout({
     { label: "Bills", icon: ShoppingCart, path: "/dashboard/sales" },
     { label: "Customers", icon: UserCheck, path: "/dashboard/customers" },
     { label: "Vendors", icon: Truck, path: "/dashboard/purchases" },
+    { label: "Online Services", icon: Share2, path: "/dashboard/online-services" },
     ...(isOwnerOrAdmin
       ? [
           { label: "KATHA Ledger", icon: Building, path: "/dashboard/balnora" },
@@ -140,20 +144,20 @@ export function SharedDashboardLayout({
             <strong style={{ color: "#334155" }}>{userName}</strong> ({role || "Unknown"})
           </div>
 
-          {/* Invite & Share App Link */}
+          {/* More Menu Link */}
           <button
             type="button"
             onClick={() => go("/dashboard/more")}
             style={styles.shareAppButton}
           >
-            <Share2
+            <MoreHorizontal
               style={{
                 width: "18px",
                 height: "18px",
                 flexShrink: 0,
               }}
             />
-            <span>Invite & Share App</span>
+            <span>More</span>
           </button>
 
           <form action={logout} style={{ marginTop: "8px" }}>
@@ -173,13 +177,14 @@ export function SharedDashboardLayout({
             style={{
               display: "flex",
               alignItems: "center",
-              gap: "12px",
+              gap: "8px",
             }}
+            className="min-w-0 mr-2"
           >
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="hamburger-btn"
+              className="hamburger-btn shrink-0"
               style={{
                 ...styles.hamburgerBtn,
                 position: "relative",
@@ -191,24 +196,25 @@ export function SharedDashboardLayout({
               ☰
             </button>
 
-            <div>
-              <div style={styles.pageTitle}>{pageTitle}</div>
-              <div style={styles.pageSubtitle}>
-                {businessName} • Welcome back, {userName}
+            <div className="min-w-0">
+              <div style={styles.pageTitle} className="text-lg sm:text-[22px] truncate">{pageTitle}</div>
+              <div style={styles.pageSubtitle} className="text-[11px] sm:text-[13px] truncate">
+                {pageSubtitle !== undefined ? pageSubtitle : `${businessName} • Welcome back, ${userName}`}
               </div>
             </div>
           </div>
 
-          <div style={styles.headerRight}>
+          <div style={styles.headerRight} className="gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
               style={styles.profileButton}
+              className="px-2 py-1.5 sm:px-3 sm:py-1.5 shrink-0"
               onClick={() => go("/dashboard/settings")}
             >
               <div style={styles.avatar}>
                 {(userName || "A").charAt(0).toUpperCase()}
               </div>
-              <div style={styles.profileText}>
+              <div style={styles.profileText} className="hidden sm:block">
                 <strong>{role || "Unknown"}</strong>
                 <span>{businessName}</span>
               </div>

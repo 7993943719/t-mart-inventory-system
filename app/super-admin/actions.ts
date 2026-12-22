@@ -280,6 +280,42 @@ export async function adminPermanentlyDeleteBusinessAction(input: { businessId: 
   };
 }
 
+export async function adminUpdateSubscriptionAction(input: {
+  businessId: string;
+  subscriptionId: string;
+  plan: string;
+  amount: number;
+  memberLimit: number;
+}) {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) throw new Error("Authentication required.");
+
+  const { data: isSuper, error: rpcError } = await supabase.rpc("is_super_admin", { p_user_id: user.id });
+  if (rpcError || !isSuper) throw new Error("Access Denied: Super Owner authorization required.");
+
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!serviceRoleKey || !supabaseUrl) throw new Error("Server configuration error.");
+
+  const supabaseAdmin = createAdminClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
+
+  const { error: updateErr } = await supabaseAdmin
+    .from("subscriptions")
+    .update({
+      plan: input.plan,
+      amount: input.amount,
+      member_limit: input.memberLimit,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", input.subscriptionId);
+
+  if (updateErr) throw new Error(updateErr.message);
+
+  revalidatePath("/super-admin");
+  return { success: true, message: `Business subscription and member limit (max ${input.memberLimit}) updated successfully.` };
+}
+
 export async function adminReconcileBusinessMembershipsAction(input: {
   businessId: string;
   newMemberLimit: number;

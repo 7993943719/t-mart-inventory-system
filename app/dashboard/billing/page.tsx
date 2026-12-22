@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 export const dynamic = "force-dynamic";
 
@@ -250,7 +250,10 @@ function BillingContent() {
         const [itemsRes, paymentsRes, catalogRes] = await Promise.all([
           supabase.from("sale_items").select("*").eq("sale_id", targetSaleId),
           supabase.from("sales_payments").select("*").eq("sale_id", targetSaleId),
-          supabase.from("products").select("id, name").eq("business_id", activeBizId),
+          supabase
+            .from("products")
+            .select("id, name, gst_percentage, gst_tax_category, gst_calculation_type")
+            .eq("business_id", activeBizId),
         ]);
 
         if (requestId !== loadRequestIdRef.current) return;
@@ -279,7 +282,9 @@ function BillingContent() {
             return;
           }
 
-          const prodMap = new Map((catalogRes.data || []).map((p: any) => [p.id, p.name]));
+          const prodMap = new Map(
+            (catalogRes.data || []).map((p: any) => [p.id, p])
+          );
 
           const initialEditMapped = activeItems.map((item: any) => {
             if (!item.product_id || typeof item.product_id !== "string" || item.product_id.trim() === "") {
@@ -295,7 +300,13 @@ function BillingContent() {
             }
             return {
               product_id: item.product_id,
-              product_name: item.product_name || prodMap.get(item.product_id) || "Historical Product",
+              product_name:
+                item.product_name ||
+                (prodMap.get(item.product_id) as any)?.name ||
+                "Historical Product",
+              gst_percentage: (prodMap.get(item.product_id) as any)?.gst_percentage ?? null,
+              gst_tax_category: (prodMap.get(item.product_id) as any)?.gst_tax_category ?? "Taxable",
+              gst_calculation_type: (prodMap.get(item.product_id) as any)?.gst_calculation_type ?? "Exclusive",
               quantity: Number(rawQty),
               selling_price: Number(rawPrice),
               cost_price_at_sale: item.cost_price_at_sale !== undefined ? item.cost_price_at_sale : null
@@ -362,20 +373,18 @@ function BillingContent() {
           setLoading(false);
         }
       } else {
-        const [prodsRes, custRes, nextInv] = await Promise.all([
-          supabase.rpc("get_business_products", { p_business_id: activeBizId }),
+        const [rpcProdsRes, custRes, nextInv] = await Promise.all([
+          supabase.rpc("get_business_products_v2", { p_business_id: activeBizId }),
           supabase.from("customers").select("*").eq("business_id", activeBizId).order("name"),
           getNextInvoiceNumber(supabase),
         ]);
 
         if (requestId !== undefined && requestId !== loadRequestIdRef.current) return;
 
-        if (prodsRes.data) {
-          setProducts(prodsRes.data);
-        } else {
-          const { data: fallbackProds } = await supabase.from("products").select("*").eq("business_id", activeBizId);
-          setProducts(fallbackProds || []);
+        if (rpcProdsRes.error) {
+          throw new Error(rpcProdsRes.error.message || "Failed to load product catalog securely.");
         }
+        setProducts((rpcProdsRes.data || []) as any[]);
 
         if (custRes.data) {
           setCustomersList(custRes.data);
@@ -472,10 +481,96 @@ function BillingContent() {
     return acc + price * item.quantity;
   }, 0);
 
-  const taxAmount = gstEnabled ? (subtotal * taxRate) / 100 : 0;
-  const grandTotal = Math.max(0, subtotal + taxAmount - discount);
-  const balanceDue = Math.max(0, grandTotal - (amountPaid ? Number(amountPaid) : grandTotal));
+  const mrpSubtotal = cart.reduce((acc, item) => {
+    const mrp = Number(item.product.mrp || item.product.selling_price || 0);
+    return acc + mrp * item.quantity;
+  }, 0);
 
+  const totalProductDiscounts = cart.reduce((acc, item) => {
+    const mrp = Number(item.product.mrp || item.product.selling_price || 0);
+    const sellingPrice = item.customPrice !== undefined ? item.customPrice : Number(item.product.selling_price || 0);
+    const unitDisc = Math.max(0, mrp - sellingPrice);
+    return acc + (unitDisc * item.quantity);
+  }, 0);
+
+  let totalGst = 0;
+  let taxableSubtotal = 0;
+  const evaluatedCartItems = cart.map((item) => {
+    const salePrice = item.customPrice !== undefined ? item.customPrice : Number(item.product.selling_price || 0);
+    const itemSubtotal = salePrice * item.quantity;
+    const proportion = subtotal > 0 ? itemSubtotal / subtotal : 0;
+    const allocatedBillDiscount = discount * proportion;
+    const netGrossValue = Math.max(0, itemSubtotal - allocatedBillDiscount);
+
+        const rawGst = item.product.gst_percentage;
+        const gstCategory = String(item.product.gst_tax_category || "Taxable")
+          .trim()
+          .toLowerCase()
+          .replace(/[\s_-]+/g, "");
+
+        const isTaxableCategory = ![
+          "exempt",
+          "zerorated",
+          "nilrated",
+          "nongst",
+        ].includes(gstCategory);
+
+        const hasGst =
+          isTaxableCategory &&
+          rawGst !== null &&
+          rawGst !== undefined &&
+          String(rawGst).trim() !== "";
+    const gstRate = hasGst ? Number(rawGst) : 0;
+    const calcType = String(item.product.gst_calculation_type || "Exclusive").trim();
+
+    let netTaxableValue = 0;
+    let gstAmount = 0;
+    let lineTotal = 0;
+
+    if (hasGst && gstRate > 0) {
+      if (calcType.toLowerCase() === "inclusive") {
+        lineTotal = Number(netGrossValue.toFixed(2));
+        netTaxableValue = Number((lineTotal * 100 / (100 + gstRate)).toFixed(2));
+        gstAmount = Number((lineTotal - netTaxableValue).toFixed(2));
+      } else {
+        netTaxableValue = Number(netGrossValue.toFixed(2));
+        gstAmount = Number((netTaxableValue * gstRate / 100).toFixed(2));
+        lineTotal = Number((netTaxableValue + gstAmount).toFixed(2));
+      }
+      totalGst += gstAmount;
+    } else {
+      netTaxableValue = Number(netGrossValue.toFixed(2));
+      gstAmount = 0;
+      lineTotal = netTaxableValue;
+    }
+
+    taxableSubtotal += netTaxableValue;
+
+    return {
+      ...item,
+      salePrice,
+      itemSubtotal,
+      netTaxableValue,
+      hasGst,
+      gstRate: hasGst ? gstRate : 0,
+      gstAmount,
+      lineTotal,
+    };
+  });
+
+  const isTelangana = !business?.state || business.state.toLowerCase().includes("telangana") || business.state.toLowerCase().includes("ts");
+  const cgstAmount = isTelangana ? totalGst / 2 : 0;
+  const sgstAmount = isTelangana ? totalGst / 2 : 0;
+  const igstAmount = !isTelangana ? totalGst : 0;
+
+  const unroundedGrandTotal = Math.max(0, taxableSubtotal + totalGst);
+  const grandTotal = Math.round(unroundedGrandTotal);
+  const roundOff = Number((grandTotal - unroundedGrandTotal).toFixed(2));
+
+  const balanceDue = Math.max(
+    0,
+    Number((grandTotal - (amountPaid ? Number(amountPaid) : grandTotal)).toFixed(2))
+  );
   const categories = ["ALL", ...Array.from(new Set(products.map((p) => p.category || "General")))];
 
   const filteredProducts = products.filter((p) => {
@@ -493,7 +588,9 @@ function BillingContent() {
   });
 
   const handleAddToCart = (product: Product) => {
-    if (Number(product.stock_quantity || 0) <= 0) {
+    const isService = product.item_type === "service";
+    const allowNegative = Boolean(business?.allow_negative_stock);
+    if (!isService && !allowNegative && Number(product.stock_quantity || 0) <= 0) {
       setErrorMsg(`Product "${product.name}" is out of stock!`);
       setTimeout(() => setErrorMsg(""), 3000);
       return;
@@ -502,7 +599,7 @@ function BillingContent() {
     setCart((prev) => {
       const existing = prev.find((item) => item.product.id === product.id);
       if (existing) {
-        if (existing.quantity + 1 > Number(product.stock_quantity || 0)) {
+        if (!isService && !allowNegative && existing.quantity + 1 > Number(product.stock_quantity || 0)) {
           setErrorMsg(`Cannot add more. Stock limit reached for "${product.name}".`);
           setTimeout(() => setErrorMsg(""), 3000);
           return prev;
@@ -516,12 +613,14 @@ function BillingContent() {
   };
 
   const handleUpdateQuantity = (productId: string, delta: number) => {
+    const allowNegative = Boolean(business?.allow_negative_stock);
     setCart((prev) => {
       return prev
         .map((item) => {
           if (item.product.id === productId) {
             const newQty = item.quantity + delta;
-            if (newQty > Number(item.product.stock_quantity || 0)) {
+            const isService = item.product.item_type === "service";
+            if (!isService && !allowNegative && delta > 0 && newQty > Number(item.product.stock_quantity || 0)) {
               setErrorMsg(`Stock limit reached for "${item.product.name}".`);
               setTimeout(() => setErrorMsg(""), 3000);
               return item;
@@ -704,6 +803,32 @@ function BillingContent() {
         total_amount: (item.customPrice !== undefined ? item.customPrice : Number(item.product.selling_price || 0)) * item.quantity,
       }));
 
+      // SessionStorage Idempotency Key & Complete Transaction Hash Retention Strategy
+      const checkoutKeyKey = `tweb_checkout_key_${activeBizId}`;
+      const cartHashKey = `tweb_cart_hash_${activeBizId}`;
+      const currentCartHash = JSON.stringify({
+        biz: activeBizId,
+        cust: selectedCustomerId,
+        name: customerName,
+        method: paymentMethod,
+        sub: subtotal,
+        disc: discount,
+        total: grandTotal,
+        paid: paidNum,
+        items: itemsPayload,
+      });
+
+      let idempotencyKey = typeof window !== "undefined" ? sessionStorage.getItem(checkoutKeyKey) : null;
+      let storedCartHash = typeof window !== "undefined" ? sessionStorage.getItem(cartHashKey) : null;
+
+      if (!idempotencyKey || storedCartHash !== currentCartHash) {
+        idempotencyKey = crypto.randomUUID();
+        if (typeof window !== "undefined") {
+          sessionStorage.setItem(checkoutKeyKey, idempotencyKey);
+          sessionStorage.setItem(cartHashKey, currentCartHash);
+        }
+      }
+
       // Call complete_sale_transaction RPC
       const { data: rpcData, error: rpcErr } = await supabase.rpc("complete_sale_transaction", {
         p_business_id: activeBizId,
@@ -716,6 +841,7 @@ function BillingContent() {
         p_total_amount: grandTotal,
         p_items: itemsPayload,
         p_amount_paid: paidNum,
+        p_idempotency_key: idempotencyKey,
       });
 
       if (rpcErr) {
@@ -730,8 +856,9 @@ function BillingContent() {
         customer_name: customerName,
         payment_method: paymentMethod,
         subtotal: subtotal.toFixed(2),
-        tax: taxAmount.toFixed(2),
+        tax: totalGst.toFixed(2),
         discount: discount.toFixed(2),
+        round_off: roundOff.toFixed(2),
         grand_total: grandTotal.toFixed(2),
         amount_paid: paidNum.toFixed(2),
         balance_due: balanceNum.toFixed(2),
@@ -742,6 +869,12 @@ function BillingContent() {
       setLastSaleReceipt(receiptData);
       setSaleCompletedModal(true);
       setSuccessMsg("Sale completed successfully!");
+
+      // Clear idempotency key and cart hash from sessionStorage after successful checkout
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem(`tweb_checkout_key_${activeBizId}`);
+        sessionStorage.removeItem(`tweb_cart_hash_${activeBizId}`);
+      }
 
       // Reset cart
       setCart([]);
@@ -832,6 +965,7 @@ function BillingContent() {
           <div class="flex"><span>Subtotal:</span> <span>${formatCurrency(lastSaleReceipt.subtotal)}</span></div>
           ${Number(lastSaleReceipt.tax) > 0 ? `<div class="flex"><span>GST (${taxRate}%):</span> <span>${formatCurrency(lastSaleReceipt.tax)}</span></div>` : ""}
           <div class="flex"><span>Discount:</span> <span>${formatCurrency(lastSaleReceipt.discount)}</span></div>
+          ${Number(lastSaleReceipt.round_off) !== 0 ? `<div class="flex"><span>Round Off:</span><span>${Number(lastSaleReceipt.round_off) > 0 ? "+" : ""}${formatCurrency(lastSaleReceipt.round_off)}</span></div>` : ""}
           <div class="flex bold" style="font-size:14px;"><span>GRAND TOTAL:</span> <span>${formatCurrency(lastSaleReceipt.grand_total)}</span></div>
           <div class="divider"></div>
           <div class="flex"><span>Amount Paid:</span> <span>${formatCurrency(lastSaleReceipt.amount_paid)}</span></div>
@@ -982,20 +1116,6 @@ function BillingContent() {
 
             <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100 flex-wrap gap-2">
               <span>Selected: <strong className="text-slate-900 font-extrabold">{customerName}</strong></span>
-              {/* GST Billing Toggle */}
-              <div className="flex items-center gap-1.5">
-                <Building className="w-3.5 h-3.5 text-blue-600" />
-                <span className="text-[11px] font-bold text-slate-700">GST Billing</span>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={gstEnabled}
-                    onChange={(e) => setGstEnabled(e.target.checked)}
-                    className="sr-only peer"
-                  />
-                  <div className="w-7 h-4 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-blue-600"></div>
-                </label>
-              </div>
             </div>
           </div>
 
@@ -1059,14 +1179,18 @@ function BillingContent() {
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 max-h-[60vh] overflow-y-auto pr-1">
                 {filteredProducts.map((p) => {
+                  const isService = p.item_type === "service";
+                  const allowNegative = Boolean(business?.allow_negative_stock);
                   const stock = Number(p.stock_quantity || 0);
-                  const isOut = stock <= 0;
+                  const isNegativeStock = !isService && stock < 0;
+                  const isOut = !isService && !allowNegative && stock <= 0;
+                  const cartQuantity = cart.find((item) => item.product.id === p.id)?.quantity ?? 0;
                   return (
                     <div
                       key={p.id}
-                      onClick={() => !isOut && handleAddToCart(p)}
+                      onClick={() => (isService || !isOut || allowNegative) && handleAddToCart(p)}
                       className={`p-3.5 rounded-2xl border transition flex flex-col justify-between gap-2 cursor-pointer ${
-                        isOut
+                        !isService && !allowNegative && isOut
                           ? "bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed"
                           : "bg-white hover:border-blue-500 hover:shadow-md border-slate-200/80"
                       }`}
@@ -1074,8 +1198,8 @@ function BillingContent() {
                       <div>
                         <div className="flex justify-between items-start gap-1">
                           <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider truncate">{p.category || "General"}</span>
-                          <span className={`px-1.5 py-0.5 text-[9px] font-black rounded-md ${isOut ? "bg-rose-100 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}>
-                            {isOut ? "Out" : `${stock} ${p.unit || "pcs"}`}
+                          <span className={`px-1.5 py-0.5 text-[9px] font-black rounded-md ${isService ? "bg-purple-100 text-purple-700" : isNegativeStock || isOut ? "bg-rose-100 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}>
+                            {isService ? "Service" : !isService && !allowNegative && isOut ? "Out" : `${stock} ${p.unit || "pcs"}`}
                           </span>
                         </div>
                         <h4 className="font-extrabold text-slate-900 text-xs mt-1 line-clamp-2">{p.name}</h4>
@@ -1099,11 +1223,49 @@ function BillingContent() {
                         </button>
                       </div>
 
-                      <div className="flex justify-between items-end pt-2 border-t border-slate-100">
+                      <div className="flex justify-between items-center gap-2 pt-2 border-t border-slate-100">
                         <span className="font-black text-blue-600 text-xs">{formatCurrency(Number(p.selling_price || 0))}</span>
-                        <div className={`w-7 h-7 rounded-xl flex items-center justify-center font-bold text-xs ${isOut ? "bg-slate-200 text-slate-400" : "bg-blue-600 text-white shadow-sm"}`}>
-                          +
-                        </div>
+                        {cartQuantity > 0 ? (
+                          <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              aria-label={`Remove one ${p.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleUpdateQuantity(p.id, -1);
+                              }}
+                              className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 flex items-center justify-center"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="min-w-6 text-center text-xs font-black text-slate-900 tabular-nums">{cartQuantity}</span>
+                            <button
+                              type="button"
+                              aria-label={`Add one ${p.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleAddToCart(p);
+                              }}
+                              disabled={isOut && !allowNegative}
+                              className="w-7 h-7 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 flex items-center justify-center"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label={`Add ${p.name} to cart`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleAddToCart(p);
+                            }}
+                            disabled={isOut && !allowNegative}
+                            className={`w-7 h-7 rounded-xl flex items-center justify-center font-bold text-xs ${isOut && !allowNegative ? "bg-slate-200 text-slate-400 cursor-not-allowed" : "bg-blue-600 text-white shadow-sm hover:bg-blue-700"}`}
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1146,80 +1308,121 @@ function BillingContent() {
                 </button>
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 max-h-[50vh] overflow-y-auto pr-1">
-                {cart.map((item) => {
-                  const price = item.customPrice !== undefined ? item.customPrice : Number(item.product.selling_price || 0);
-                  const lineTotal = price * item.quantity;
-                  return (
-                    <div
-                      key={item.product.id}
-                      className="py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
-                    >
-                      {/* Product details get their own full-width line on mobile. */}
-                      <div className="w-full min-w-0 sm:flex-1">
-                        <h4 className="font-extrabold text-slate-900 text-sm leading-snug whitespace-normal break-words">
-                          {item.product.name}
-                        </h4>
-                        <p className="mt-1 text-[11px] text-slate-500 font-medium">
-                          {formatCurrency(price)} / {item.product.unit || "pc"}
-                        </p>
-                      </div>
+              <div className="overflow-x-auto">
+                <table className="w-full table-fixed text-left border-collapse text-[10px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-400 uppercase tracking-wider font-black text-[10px]">
+                      <th className="px-1.5 py-2">Product Name</th>
+                      <th className="px-1.5 py-2">MRP</th>
+                      <th className="px-1.5 py-2">Sale Price</th>
+                      <th className="px-1.5 py-2">Discount</th>
+                      <th className="px-1.5 py-2">Quantity</th>
+                      <th className="px-1.5 py-2">GST %</th>
+                      <th className="px-1.5 py-2">GST Amount (₹)</th>
+                      <th className="px-1.5 py-2">{isTelangana ? "CGST (₹)" : "IGST (₹)"}</th>
+                      <th className="px-1.5 py-2">{isTelangana ? "SGST (₹)" : "—"}</th>
+                      <th className="px-1.5 py-2 text-right">Amount</th>
+                      <th className="px-1.5 py-2 text-center">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {evaluatedCartItems.map((item) => {
+                      const mrp = Number(item.product.mrp || item.product.selling_price || 0);
+                      const salePrice = item.salePrice;
+                      const unitDisc = Math.max(0, mrp - salePrice);
+                      const lineTotal = item.lineTotal;
+                      const dType = String(item.product.discount_type || "none").toLowerCase().trim();
+                      const dVal = Number(item.product.discount_value || 0);
+                      const gstRate = item.gstRate;
+                      const gstAmount = item.gstAmount;
 
-                      {/* Controls wrap within the available mobile width; desktop stays horizontal. */}
-                      <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 sm:w-auto sm:flex-nowrap sm:justify-end sm:shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setErrorMsg("");
-                            setEditingProduct({
-                              ...item.product,
-                              name: item.product.name || "",
-                              barcode: (item.product as any).barcode || "",
-                              category: item.product.category || "General",
-                              purchase_price: String(item.product.purchase_price ?? ""),
-                              selling_price: String(item.product.selling_price ?? ""),
-                              hsn_code: (item.product as any).hsn_code || "",
-                              gst_percentage: (item.product as any).gst_percentage === null || (item.product as any).gst_percentage === undefined
-                                ? ""
-                                : String((item.product as any).gst_percentage),
-                              gst_tax_category: (item.product as any).gst_tax_category || "Taxable",
-                            });
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-[10px] font-bold text-blue-700 hover:bg-blue-100"
-                        >
-                          <Pencil className="h-3 w-3" /> Edit
-                        </button>
-                        <div className="flex items-center border border-slate-200 rounded-xl overflow-hidden bg-slate-50">
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateQuantity(item.product.id, -1)}
-                            className="w-8 h-8 flex items-center justify-center hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          <span className="w-8 text-center font-extrabold text-xs text-slate-800">{item.quantity}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateQuantity(item.product.id, 1)}
-                            className="w-8 h-8 flex items-center justify-center hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
-
-                        <span className="font-black text-slate-900 text-xs w-20 text-right">{formatCurrency(lineTotal)}</span>
-
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveItem(item.product.id)}
-                          className="p-2 text-rose-500 hover:bg-rose-50 rounded-xl transition cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                      return (
+                        <tr key={item.product.id} className="hover:bg-slate-50/80">
+                          <td className="px-1.5 py-2">
+                            <span className="font-extrabold text-slate-900 block">{item.product.name}</span>
+                            <span className="text-[10px] text-slate-400">
+                              {item.product.hsn_code ? `HSN: ${item.product.hsn_code} • ` : ""}
+                              {item.product.unit || "pc"}
+                            </span>
+                          </td>
+                          <td className="px-1.5 py-2 font-mono text-slate-700 font-bold">{formatCurrency(mrp)}</td>
+                          <td className="px-1.5 py-2 font-bold text-emerald-600">{formatCurrency(salePrice)}</td>
+                          <td className="px-1.5 py-2">
+                            {dType !== 'none' && dVal > 0 ? (
+                              <span className="px-2 py-0.5 bg-rose-100 text-rose-700 font-black rounded-md text-[10px]">
+                                {dType === 'percentage' ? `${dVal}% OFF` : `${formatCurrency(dVal)} OFF`}
+                              </span>
+                            ) : unitDisc > 0 ? (
+                              <span className="px-2 py-0.5 bg-rose-100 text-rose-700 font-black rounded-md text-[10px]">
+                                {formatCurrency(unitDisc)} OFF
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 text-[11px]">No Discount</span>
+                            )}
+                          </td>
+                          <td className="px-1.5 py-2">
+                            <div className="flex items-center border border-slate-200 rounded-xl overflow-hidden bg-slate-50 w-fit">
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateQuantity(item.product.id, -1)}
+                                className="w-7 h-7 flex items-center justify-center hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="w-8 text-center font-extrabold text-xs text-slate-800">{item.quantity}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateQuantity(item.product.id, 1)}
+                                className="w-7 h-7 flex items-center justify-center hover:bg-slate-200 text-slate-700 font-bold cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </td>
+                          <td className="px-1.5 py-2 font-bold text-slate-700">{item.hasGst ? `${item.gstRate}%` : "—"}</td>
+                          <td className="px-1.5 py-2 font-bold text-indigo-600">{item.hasGst ? formatCurrency(item.gstAmount) : "—"}</td>
+                          <td className="px-1.5 py-2 font-semibold text-slate-700">{item.hasGst ? formatCurrency(isTelangana ? Math.round(item.gstAmount / 2 * 100) / 100 : item.gstAmount) : "—"}</td>
+                          <td className="px-1.5 py-2 font-semibold text-slate-700">{item.hasGst && isTelangana ? formatCurrency(item.gstAmount - Math.round(item.gstAmount / 2 * 100) / 100) : "—"}</td>
+                          <td className="px-1.5 py-2 font-black text-slate-900 text-right">{formatCurrency(lineTotal)}</td>
+                          <td className="px-1.5 py-2 text-center space-x-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setErrorMsg("");
+                                setEditingProduct({
+                                  ...item.product,
+                                  name: item.product.name || "",
+                                  barcode: (item.product as any).barcode || "",
+                                  category: item.product.category || "General",
+                                  purchase_price: String(item.product.purchase_price ?? ""),
+                                  selling_price: String(item.product.selling_price ?? ""),
+                                  mrp: item.product.mrp || item.product.selling_price || 0,
+                                  discount_type: item.product.discount_type || 'none',
+                                  discount_value: item.product.discount_value || 0,
+                                  hsn_code: (item.product as any).hsn_code || "",
+                                  gst_percentage: (item.product as any).gst_percentage === null || (item.product as any).gst_percentage === undefined
+                                    ? ""
+                                    : String((item.product as any).gst_percentage),
+                                  gst_tax_category: (item.product as any).gst_tax_category || "Taxable",
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-100"
+                            >
+                              <Pencil className="h-3 w-3" /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItem(item.product.id)}
+                              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition cursor-pointer inline-block"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
@@ -1230,17 +1433,47 @@ function BillingContent() {
 
             <div className="space-y-2.5 text-xs font-semibold text-slate-700">
               <div className="flex justify-between">
-                <span>Subtotal:</span>
-                <span className="font-bold text-slate-900">{formatCurrency(subtotal)}</span>
+                <span>MRP Subtotal:</span>
+                <span className="font-bold text-slate-900">{formatCurrency(mrpSubtotal)}</span>
               </div>
-              {gstEnabled && (
-                <div className="flex justify-between">
-                  <span>GST ({taxRate}%):</span>
-                  <span className="font-bold text-slate-900">{formatCurrency(taxAmount)}</span>
+              <div className="flex justify-between text-emerald-700">
+                <span>Product Discounts:</span>
+                <span className="font-bold">-{formatCurrency(totalProductDiscounts)}</span>
+              </div>
+              <div className="flex justify-between border-t pt-1.5 font-bold text-slate-900">
+                <span>Sale Price Subtotal:</span>
+                <span>{formatCurrency(subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Taxable Subtotal:</span>
+                <span>{formatCurrency(taxableSubtotal)}</span>
+              </div>
+              {totalGst > 0 && isTelangana && (
+                <>
+                  <div className="flex justify-between text-slate-600 pl-2">
+                    <span>CGST:</span>
+                    <span>{formatCurrency(cgstAmount)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600 pl-2">
+                    <span>SGST:</span>
+                    <span>{formatCurrency(sgstAmount)}</span>
+                  </div>
+                </>
+              )}
+              {totalGst > 0 && !isTelangana && (
+                <div className="flex justify-between text-slate-600 pl-2">
+                  <span>IGST:</span>
+                  <span>{formatCurrency(igstAmount)}</span>
+                </div>
+              )}
+              {totalGst > 0 && (
+                <div className="flex justify-between font-bold text-indigo-700 border-t pt-1">
+                  <span>Total GST:</span>
+                  <span>{formatCurrency(totalGst)}</span>
                 </div>
               )}
               <div className="flex justify-between items-center">
-                <span>Discount (₹):</span>
+                <span>Additional Bill Discount (₹):</span>
                 <input
                   type="number"
                   min="0"
@@ -1250,13 +1483,18 @@ function BillingContent() {
                   className="w-28 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-right outline-none focus:border-blue-600 h-9"
                 />
               </div>
+
+              <div className="flex justify-between text-slate-600">
+                <span>Round Off:</span>
+                <span>{roundOff > 0 ? "+" : ""}{formatCurrency(roundOff)}</span>
+              </div>
+
               <div className="border-t pt-2 flex justify-between text-sm font-black text-slate-900">
                 <span>Grand Total:</span>
                 <span className="text-blue-600">{formatCurrency(grandTotal)}</span>
               </div>
-            </div>
 
-            <div className="space-y-3 pt-2 border-t">
+              <div className="space-y-3 pt-2 border-t">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">Payment Method</label>
                 <select
@@ -1299,6 +1537,7 @@ function BillingContent() {
               {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <><CheckCircle2 className="w-5 h-5" /> Complete Sale ({formatCurrency(grandTotal)})</>}
             </button>
           </div>
+        </div>
         </div>
       )}
       </>

@@ -123,7 +123,7 @@ export default function LoginForm({ error, message }: Props) {
             margin: "0 0 8px 0",
           }}
         >
-          T MART
+          TWEB
         </h1>
 
         <p
@@ -211,7 +211,7 @@ export default function LoginForm({ error, message }: Props) {
         }}
         className="sm:p-10 p-6"
       >
-        {/* T MART Logo */}
+        {/* TWEB Logo */}
         <div
           style={{
             display: "flex",
@@ -247,7 +247,7 @@ export default function LoginForm({ error, message }: Props) {
               margin: 0,
             }}
           >
-            T MART
+            TWEB
           </h1>
 
           <p
@@ -266,17 +266,6 @@ export default function LoginForm({ error, message }: Props) {
 
         {/* Login Header */}
         <div style={{ textAlign: "center", marginBottom: "24px" }}>
-          <h2
-            style={{
-              fontSize: "22px",
-              fontWeight: 900,
-              color: "#0f172a",
-              margin: "0 0 4px 0",
-            }}
-          >
-            Welcome Back
-          </h2>
-
           <p
             style={{
               fontSize: "13px",

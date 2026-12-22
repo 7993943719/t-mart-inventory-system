@@ -3,8 +3,8 @@ import { AndroidBackButtonHandler } from "@/components/AndroidBackButtonHandler"
 import { AppUpdateChecker } from "@/components/AppUpdateChecker";
 
 export const metadata = {
-  title: "T MART - Business Management Platform",
-  description: "T MART Supermarket ERP & Business Management SaaS",
+  title: "TWEB - Business Management Platform",
+  description: "TWEB Supermarket ERP & Business Management SaaS",
 };
 
 export const viewport = {

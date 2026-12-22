@@ -42,6 +42,7 @@ import {
   adminArchiveBusinessAction,
   adminPermanentlyDeleteBusinessAction,
   adminReconcileBusinessMembershipsAction,
+  adminUpdateSubscriptionAction,
 } from "./actions";
 
 export interface Props {
@@ -52,6 +53,13 @@ export interface Props {
   initialProfiles?: any[];
   initialSuperAdmins?: any[];
   initialAuthUsers?: any[];
+}
+
+function formatDateDDMMMYYYY(dateStr: string): string {
+  if (!dateStr) return "N/A";
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return "N/A";
+  return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 }
 
 export default function SuperAdminClient({
@@ -80,6 +88,23 @@ export default function SuperAdminClient({
   const [searchQuery, setSearchQuery] = useState("");
   const [submittedSearchQuery, setSubmittedSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+
+  // Business Registration Period Filter State
+  const [registrationPeriod, setRegistrationPeriod] = useState<
+    | "ALL"
+    | "TODAY"
+    | "YESTERDAY"
+    | "LAST_7_DAYS"
+    | "THIS_WEEK"
+    | "THIS_MONTH"
+    | "LAST_MONTH"
+    | "THIS_YEAR"
+    | "CUSTOM"
+  >("ALL");
+  const [customStartDate, setCustomStartDate] = useState("");
+  const [customEndDate, setCustomEndDate] = useState("");
+  const [dateSortOrder, setDateSortOrder] = useState<"newest" | "oldest">("newest");
+
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -148,28 +173,43 @@ export default function SuperAdminClient({
           .insert([updateConfig]);
         if (error) throw new Error(error.message);
       }
-      setSuccessMsg("App update configuration saved successfully!");
-      setTimeout(() => setSuccessMsg(""), 3000);
+      setSuccessMsg("App update configuration saved successfully.");
+      setTimeout(() => setSuccessMsg(""), 4000);
     } catch (err: any) {
-      setErrorMsg(err.message || "Failed to save update config.");
+      setErrorMsg(err.message || "Failed to save config.");
     } finally {
       setSavingUpdateConfig(false);
     }
   };
 
-  const plansList = [
-    { id: "basic", label: "Basic Plan", amount: 99, defaultLimit: 1, desc: "Essential POS billing & stock management" },
-    { id: "pro", label: "Pro Plan", amount: 250, defaultLimit: 1, desc: "Advanced multi-counter inventory & staff management" },
-    { id: "plus", label: "Plus Plan", amount: 450, defaultLimit: 1, desc: "Full enterprise automation & VIP support" },
-  ];
-
   const handleRefresh = async () => {
-    window.location.reload();
+    setLoadingId("refresh");
+    setErrorMsg("");
+    try {
+      const [bizRes, subRes, membersRes, profRes, superRes] = await Promise.all([
+        supabase.from("businesses").select("*").order("created_at", { ascending: false }),
+        supabase.from("subscriptions").select("*"),
+        supabase.from("business_members").select("*"),
+        supabase.from("profiles").select("*"),
+        supabase.from("super_admins").select("*"),
+      ]);
+      if (bizRes.data) setBusinesses(bizRes.data);
+      if (subRes.data) setSubscriptions(subRes.data);
+      if (membersRes.data) setMembers(membersRes.data);
+      if (profRes.data) setProfiles(profRes.data);
+      if (superRes.data) setSuperAdmins(superRes.data);
+      setSuccessMsg("Platform data refreshed successfully.");
+      setTimeout(() => setSuccessMsg(""), 3000);
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to refresh data.");
+    } finally {
+      setLoadingId(null);
+    }
   };
 
   const handleSearchSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    setSubmittedSearchQuery(searchQuery);
+    setSubmittedSearchQuery(searchQuery.trim());
   };
 
   const handleSearchClear = () => {
@@ -204,21 +244,12 @@ export default function SuperAdminClient({
         throw new Error("No subscription record found for this business.");
       }
 
-      const bizMembers = membersByBiz.get(selectedBizForEdit.id) || [];
+      const bizMembers = members.filter((m) => m.business_id === selectedBizForEdit.id);
       const isLowering = editMemberLimit < bizMembers.length;
 
       if (isLowering && !confirmReconcile) {
         throw new Error(`Current member count (${bizMembers.length}) exceeds new limit (${editMemberLimit}). Please check the reconciliation confirmation box.`);
       }
-
-      const { data, error } = await supabase.rpc("admin_manual_activate_subscription", {
-        p_subscription_id: subId,
-        p_plan: editPlanId,
-        p_payment_note: editAdminNote.trim() || "Super Admin Manual Update",
-      });
-
-      if (error) throw error;
-      if (data && data.success === false) throw new Error(data.error || "Update failed");
 
       if (isLowering) {
         const reconRes = await adminReconcileBusinessMembershipsAction({
@@ -229,53 +260,16 @@ export default function SuperAdminClient({
           setSuccessMsg(reconRes.message);
         }
       } else {
-        let updateErr = null;
-        const res1 = await supabase
-          .from("subscriptions")
-          .update({
-            amount: editAmount,
-            member_limit: editMemberLimit,
-          })
-          .eq("id", subId);
-        updateErr = res1.error;
-
-        if (updateErr && (updateErr.message?.includes("member_limit") || updateErr.code === "PGRST204" || updateErr.code === "42703")) {
-          console.warn("member_limit column pending migration; updating amount only.");
-          const res2 = await supabase
-            .from("subscriptions")
-            .update({
-              amount: editAmount,
-            })
-            .eq("id", subId);
-          updateErr = res2.error;
+        const res = await adminUpdateSubscriptionAction({
+          businessId: selectedBizForEdit.id,
+          subscriptionId: subId,
+          plan: editPlanId,
+          amount: editAmount,
+          memberLimit: editMemberLimit,
+        });
+        if (res && res.success) {
+          setSuccessMsg(res.message);
         }
-
-        if (updateErr) throw updateErr;
-
-        // Readback verification from database
-        const { data: readbackSub } = await supabase
-          .from("subscriptions")
-          .select("amount, member_limit, plan, status")
-          .eq("id", subId)
-          .maybeSingle();
-
-        if (readbackSub) {
-          setSubscriptions((prev) =>
-            prev.map((s) =>
-              s.id === subId
-                ? {
-                    ...s,
-                    amount: readbackSub.amount,
-                    member_limit: readbackSub.member_limit !== null ? readbackSub.member_limit : editMemberLimit,
-                    plan: readbackSub.plan,
-                    status: readbackSub.status,
-                  }
-                : s
-            )
-          );
-        }
-
-        setSuccessMsg(`Business subscription and member limit (max ${editMemberLimit}) updated and verified successfully!`);
       }
 
       setEditBizModalOpen(false);
@@ -284,52 +278,76 @@ export default function SuperAdminClient({
 
       await handleRefresh();
     } catch (err: any) {
-      console.error("Save business subscription error:", err);
       setErrorMsg(err.message || "Failed to update business subscription.");
     } finally {
       setLoadingId(null);
     }
   };
 
-  const handleActivateBiz = async (businessId: string) => {
-    setLoadingId(businessId);
+  const handleActivateBusiness = async (bizId: string) => {
+    setLoadingId(bizId);
     setErrorMsg("");
     setSuccessMsg("");
     try {
-      const res = await adminActivateBusinessAction({ businessId });
+      const res = await adminActivateBusinessAction({ businessId: bizId });
       if (res && res.success) {
         setSuccessMsg(res.message);
-        setTimeout(() => setSuccessMsg(""), 4000);
         await handleRefresh();
+        setTimeout(() => setSuccessMsg(""), 4000);
       }
     } catch (err: any) {
-      console.error("Activation error:", err);
       setErrorMsg(err.message || "Failed to activate business.");
     } finally {
       setLoadingId(null);
     }
   };
 
-  const handleDeactivateBiz = async (businessId: string) => {
-    setLoadingId(businessId);
+  const handleDeactivateBusiness = async (bizId: string) => {
+    if (!confirm("Are you sure you want to deactivate this business and suspend user access?")) return;
+    setLoadingId(bizId);
     setErrorMsg("");
     setSuccessMsg("");
     try {
-      const res = await adminDeactivateBusinessAction({ businessId });
+      const res = await adminDeactivateBusinessAction({ businessId: bizId });
       if (res && res.success) {
         setSuccessMsg(res.message);
-        setTimeout(() => setSuccessMsg(""), 4000);
         await handleRefresh();
+        setTimeout(() => setSuccessMsg(""), 4000);
       }
     } catch (err: any) {
-      console.error("Deactivation error:", err);
       setErrorMsg(err.message || "Failed to deactivate business.");
     } finally {
       setLoadingId(null);
     }
   };
 
-  const handlePermDeleteConfirm = async () => {
+  const handleArchiveBusiness = async (biz: any) => {
+    const confirmation = prompt(`To archive "${biz.name}", please type the exact business name below:`);
+    if (!confirmation) return;
+    setLoadingId(biz.id);
+    setErrorMsg("");
+    setSuccessMsg("");
+    try {
+      const res = await adminArchiveBusinessAction({ businessId: biz.id, confirmName: confirmation });
+      if (res && res.success) {
+        setSuccessMsg(res.message);
+        await handleRefresh();
+        setTimeout(() => setSuccessMsg(""), 4000);
+      }
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to archive business.");
+    } finally {
+      setLoadingId(null);
+    }
+  };
+
+  const handleOpenPermDelete = (biz: any) => {
+    setBizToPermDelete(biz);
+    setConfirmPermNameInput("");
+    setPermDeleteModalOpen(true);
+  };
+
+  const handleConfirmPermDelete = async () => {
     if (!bizToPermDelete) return;
     setPermDeleting(true);
     setErrorMsg("");
@@ -344,49 +362,37 @@ export default function SuperAdminClient({
         setPermDeleteModalOpen(false);
         setBizToPermDelete(null);
         setConfirmPermNameInput("");
-        setTimeout(() => setSuccessMsg(""), 5000);
         await handleRefresh();
+        setTimeout(() => setSuccessMsg(""), 6000);
       }
     } catch (err: any) {
-      console.error("Permanent deletion error:", err);
-      setErrorMsg(err.message || "Failed to permanently delete business.");
+      setErrorMsg(err.message || "Permanent deletion failed.");
+    } finally {
       setPermDeleting(false);
-      setPermDeleteModalOpen(false);
     }
   };
 
-  const handleReviewPayment = async (subId: string, action: "approve" | "reject") => {
-    setLoadingId(subId);
+  const handleDeleteUser = async (userId: string) => {
+    if (!confirm("Permanently delete this platform user account? This cannot be undone.")) return;
+    setLoadingId(userId);
     setErrorMsg("");
     setSuccessMsg("");
-
     try {
-      const { data, error } = await supabase.rpc("admin_review_subscription_payment", {
-        p_subscription_id: subId,
-        p_action: action,
-      });
-
-      if (error) throw error;
-      if (data && data.success === false) throw new Error(data.error || "Action failed");
-
-      setSuccessMsg(`Subscription payment successfully ${action}d!`);
-      setTimeout(() => setSuccessMsg(""), 4000);
-
-      await handleRefresh();
+      const res = await deletePlatformUserAction({ userId });
+      if (res && res.success) {
+        setSuccessMsg(res.message);
+        await handleRefresh();
+        setTimeout(() => setSuccessMsg(""), 4000);
+      }
     } catch (err: any) {
-      console.error("Admin review error:", err);
-      setErrorMsg(err.message || "Failed to process review action.");
+      setErrorMsg(err.message || "Failed to delete platform user.");
     } finally {
       setLoadingId(null);
     }
   };
 
-  // Maps & Aggregations
+  // Mappings
   const subMap = new Map(subscriptions.map((s) => [s.business_id, s]));
-  const businessMap = new Map(businesses.map((b) => [b.id, b]));
-  const profileMap = new Map(profiles.map((p) => [p.id, p]));
-  const authUserMap = new Map(authUsers.map((u) => [u.id, u]));
-
   const membersByBiz = new Map<string, any[]>();
   for (const m of members) {
     if (!membersByBiz.has(m.business_id)) {
@@ -395,25 +401,117 @@ export default function SuperAdminClient({
     membersByBiz.get(m.business_id)!.push(m);
   }
 
+  const profileMap = new Map(profiles.map((p) => [p.id, p]));
+  const authUserMap = new Map(authUsers.map((u) => [u.id, u]));
+
+  // Registration Period Filtering & Calculations (IST Date logic)
+  const istFormatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const nowIstStr = istFormatter.format(new Date());
+  const [nYear, nMonth, nDay] = nowIstStr.split("-").map(Number);
+  const todayTime = new Date(nYear, nMonth - 1, nDay).getTime();
+  const dayMs = 24 * 60 * 60 * 1000;
+
+  const totalRegistered = businesses.length;
+  const regToday = businesses.filter((b) => {
+    if (!b.created_at) return false;
+    const d = new Date(b.created_at);
+    const istStr = istFormatter.format(d);
+    const [y, m, day] = istStr.split("-").map(Number);
+    return new Date(y, m - 1, day).getTime() === todayTime;
+  }).length;
+
+  const regYesterday = businesses.filter((b) => {
+    if (!b.created_at) return false;
+    const d = new Date(b.created_at);
+    const istStr = istFormatter.format(d);
+    const [y, m, day] = istStr.split("-").map(Number);
+    return new Date(y, m - 1, day).getTime() === todayTime - dayMs;
+  }).length;
+
+  const regLast7Days = businesses.filter((b) => {
+    if (!b.created_at) return false;
+    const d = new Date(b.created_at);
+    const istStr = istFormatter.format(d);
+    const [y, m, day] = istStr.split("-").map(Number);
+    const t = new Date(y, m - 1, day).getTime();
+    return t >= todayTime - 6 * dayMs && t <= todayTime;
+  }).length;
+
+  const regThisMonth = businesses.filter((b) => {
+    if (!b.created_at) return false;
+    const d = new Date(b.created_at);
+    const istStr = istFormatter.format(d);
+    const [y, m] = istStr.split("-").map(Number);
+    return y === nYear && m === nMonth;
+  }).length;
+
+  const regThisYear = businesses.filter((b) => {
+    if (!b.created_at) return false;
+    const d = new Date(b.created_at);
+    const istStr = istFormatter.format(d);
+    const [y] = istStr.split("-").map(Number);
+    return y === nYear;
+  }).length;
+
   const filteredBusinesses = businesses.filter((b) => {
     const sub = subMap.get(b.id);
     const payStatus = (sub?.payment_status || "none").toLowerCase();
+    const subStatus = (sub?.status || "trial").toLowerCase();
+    const isApproved = payStatus === "approved";
+    const isPending = payStatus === "pending";
+    const isRejected = payStatus === "rejected";
+    const isActiveSub = subStatus === "active";
+    const isExpiredSub = subStatus === "expired" || subStatus === "cancelled";
+    const isTrialActive = subStatus === "trial" && new Date(sub?.current_period_end || 0) > new Date();
+    const isTrialExpired = subStatus === "trial" && new Date(sub?.current_period_end || 0) <= new Date();
 
-    if (statusFilter === "ALL") return true;
+    let matchesStatus = true;
+    if (statusFilter === "PENDING") matchesStatus = isPending;
+    else if (statusFilter === "APPROVED") matchesStatus = isApproved;
+    else if (statusFilter === "REJECTED") matchesStatus = isRejected;
+    else if (statusFilter === "TRIAL_ACTIVE") matchesStatus = isTrialActive;
+    else if (statusFilter === "TRIAL_EXPIRED") matchesStatus = isTrialExpired;
+    else if (statusFilter === "SUB_ACTIVE") matchesStatus = isActiveSub;
+    else if (statusFilter === "SUB_EXPIRED") matchesStatus = isExpiredSub;
+    else if (statusFilter === "NONE") matchesStatus = payStatus === "none";
 
-    if (statusFilter === "NONE") {
-      return !sub || payStatus === "none" || payStatus === "";
+    if (!matchesStatus) return false;
+
+    if (registrationPeriod !== "ALL" && b.created_at) {
+      const d = new Date(b.created_at);
+      const istStr = istFormatter.format(d);
+      const [y, m, day] = istStr.split("-").map(Number);
+      const cTime = new Date(y, m - 1, day).getTime();
+
+      if (registrationPeriod === "TODAY" && cTime !== todayTime) return false;
+      if (registrationPeriod === "YESTERDAY" && cTime !== todayTime - dayMs) return false;
+      if (registrationPeriod === "LAST_7_DAYS" && (cTime < todayTime - 6 * dayMs || cTime > todayTime)) return false;
+      if (registrationPeriod === "THIS_MONTH" && (y !== nYear || m !== nMonth)) return false;
+      if (registrationPeriod === "LAST_MONTH") {
+        const prevMonth = nMonth === 1 ? 12 : nMonth - 1;
+        const prevYear = nMonth === 1 ? nYear - 1 : nYear;
+        if (y !== prevYear || m !== prevMonth) return false;
+      }
+      if (registrationPeriod === "THIS_YEAR" && y !== nYear) return false;
+      if (registrationPeriod === "CUSTOM") {
+        const startTime = customStartDate ? new Date(customStartDate).getTime() : 0;
+        const endTime = customEndDate ? new Date(customEndDate).getTime() + dayMs : Number.MAX_SAFE_INTEGER;
+        if (d.getTime() < startTime || d.getTime() > endTime) return false;
+      }
     }
 
-    return payStatus === statusFilter.toLowerCase();
-  }).filter((b) => {
     const query = submittedSearchQuery.toLowerCase().trim();
     if (!query) return true;
     const ownerProf = profileMap.get(b.owner_id);
     const ownerAuth = authUserMap.get(b.owner_id);
     const ownerName = ownerProf?.full_name || "";
-    const ownerEmail = ownerAuth?.email || ownerProf?.email || "";
-    const ownerPhone = ownerProf?.phone || ownerAuth?.phone || b.phone || "";
+    const ownerEmail = (ownerAuth?.email || ownerProf?.email || "").toLowerCase();
+    const ownerPhone = (ownerProf?.phone || ownerAuth?.phone || b.phone || "").toLowerCase();
 
     return (
       b.name.toLowerCase().includes(query) ||
@@ -423,6 +521,10 @@ export default function SuperAdminClient({
       ownerEmail.toLowerCase().includes(query) ||
       ownerPhone.toLowerCase().includes(query)
     );
+  }).sort((a, b) => {
+    const tA = new Date(a.created_at || 0).getTime();
+    const tB = new Date(b.created_at || 0).getTime();
+    return dateSortOrder === "newest" ? tB - tA : tA - tB;
   });
 
   const pendingPaymentsList = subscriptions.filter((s) => s.payment_status === "pending");
@@ -472,180 +574,105 @@ export default function SuperAdminClient({
         </div>
       </header>
 
-      {/* MAIN CONTENT AREA — ONE PAGE VERTICAL SCROLL LAYOUT */}
-      <main className="max-w-7xl mx-auto p-4 sm:p-8 space-y-10">
-        {/* CRITICAL APP UPDATE CONFIGURATION SECTION */}
-        <div className="bg-slate-900 p-6 sm:p-8 rounded-3xl border border-slate-800 space-y-6">
-          <div className="flex justify-between items-center border-b border-slate-800 pb-4">
-            <div>
-              <h3 className="text-base font-black text-white flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-indigo-400" /> Critical App Update Configuration
-              </h3>
-              <p className="text-xs text-slate-400">Manage minimum supported Android app versions and force mandatory critical update alerts.</p>
-            </div>
-          </div>
-
-          <form onSubmit={handleSaveUpdateConfig} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-bold text-slate-300">
-            <div>
-              <label className="block mb-1 text-slate-400">Latest App Version</label>
-              <input
-                type="text"
-                value={updateConfig.latest_version || ""}
-                onChange={(e) => setUpdateConfig({ ...updateConfig, latest_version: e.target.value })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white outline-none focus:border-indigo-500 h-11"
-                placeholder="1.0.2"
-              />
-            </div>
-
-            <div>
-              <label className="block mb-1 text-slate-400">Minimum Supported Version (Force Update if Lower)</label>
-              <input
-                type="text"
-                value={updateConfig.min_supported_version || ""}
-                onChange={(e) => setUpdateConfig({ ...updateConfig, min_supported_version: e.target.value })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white outline-none focus:border-indigo-500 h-11"
-                placeholder="1.0.0"
-              />
-            </div>
-
-            <div className="sm:col-span-2 flex items-center gap-3 bg-slate-950 p-4 rounded-xl border border-slate-800">
-              <input
-                type="checkbox"
-                id="is_critical"
-                checked={Boolean(updateConfig.is_critical)}
-                onChange={(e) => setUpdateConfig({ ...updateConfig, is_critical: e.target.checked })}
-                className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
-              />
-              <label htmlFor="is_critical" className="text-xs font-bold text-white cursor-pointer select-none">
-                Enable Critical Mandatory Update Check (Blocks outdated app users until updated)
-              </label>
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block mb-1 text-slate-400">Update Announcement Message</label>
-              <textarea
-                rows={2}
-                value={updateConfig.update_message || ""}
-                onChange={(e) => setUpdateConfig({ ...updateConfig, update_message: e.target.value })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white outline-none focus:border-indigo-500"
-                placeholder="A critical security update is available..."
-              />
-            </div>
-
-            <div>
-              <label className="block mb-1 text-slate-400">Google Play Store URL</label>
-              <input
-                type="url"
-                value={updateConfig.play_store_url || ""}
-                onChange={(e) => setUpdateConfig({ ...updateConfig, play_store_url: e.target.value })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white outline-none focus:border-indigo-500 h-11"
-                placeholder="https://play.google.com/store/apps/details?id=com.tmart.twebapp"
-              />
-            </div>
-
-            <div>
-              <label className="block mb-1 text-slate-400">Direct APK Download URL (Optional)</label>
-              <input
-                type="url"
-                value={updateConfig.apk_url || ""}
-                onChange={(e) => setUpdateConfig({ ...updateConfig, apk_url: e.target.value })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white outline-none focus:border-indigo-500 h-11"
-                placeholder="https://..."
-              />
-            </div>
-
-            <div className="sm:col-span-2 pt-2">
-              <button
-                type="submit"
-                disabled={savingUpdateConfig}
-                className="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black text-xs rounded-xl shadow-lg transition cursor-pointer flex items-center justify-center gap-2"
-              >
-                {savingUpdateConfig ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save Update Configuration"}
-              </button>
-            </div>
-          </form>
+      {/* NOTIFICATIONS */}
+      {successMsg && (
+        <div className="mx-6 mt-6 p-4 bg-emerald-950/80 border border-emerald-500/30 text-emerald-300 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-xl">
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" /> {successMsg}
         </div>
+      )}
 
-        {successMsg && (
-          <div className="p-4 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-2xl text-xs font-bold">
-            {successMsg}
+      {errorMsg && (
+        <div className="mx-6 mt-6 p-4 bg-rose-950/80 border border-rose-500/30 text-rose-300 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-xl">
+          <XCircle className="w-4 h-4 shrink-0 text-rose-400" /> {errorMsg}
+        </div>
+      )}
+
+      {/* MAIN CONTENT AREA */}
+      <main className="max-w-7xl mx-auto p-4 sm:p-8 space-y-10">
+        {/* BUSINESS REGISTRATION SUMMARY CARDS */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-1 shadow-sm">
+            <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Total Registered</p>
+            <h3 className="text-2xl font-black text-white">{totalRegistered}</h3>
           </div>
-        )}
-
-        {errorMsg && (
-          <div className="p-4 bg-rose-500/10 border border-rose-500/30 text-rose-400 rounded-2xl text-xs font-bold">
-            {errorMsg}
+          <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-1 shadow-sm">
+            <p className="text-[10px] font-extrabold text-indigo-400 uppercase tracking-wider">Registered Today</p>
+            <h3 className="text-2xl font-black text-indigo-400">{regToday}</h3>
           </div>
-        )}
-
-        {/* 1. SUMMARY CARDS */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-slate-900 p-5 rounded-3xl border border-slate-800 space-y-1">
-            <div className="flex justify-between items-center text-slate-400">
-              <span className="text-[10px] font-bold uppercase tracking-widest">Total Businesses</span>
-              <Building className="w-4 h-4 text-indigo-400" />
-            </div>
-            <h3 className="text-2xl font-black text-white">{businesses.length}</h3>
+          <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-1 shadow-sm">
+            <p className="text-[10px] font-extrabold text-blue-400 uppercase tracking-wider">Registered Yesterday</p>
+            <h3 className="text-2xl font-black text-blue-400">{regYesterday}</h3>
           </div>
-
-          <div className="bg-slate-900 p-5 rounded-3xl border border-slate-800 space-y-1">
-            <div className="flex justify-between items-center text-slate-400">
-              <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest">Active Businesses</span>
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            </div>
-            <h3 className="text-2xl font-black text-emerald-400">{activeBusinessesCount}</h3>
+          <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-1 shadow-sm">
+            <p className="text-[10px] font-extrabold text-emerald-400 uppercase tracking-wider">Last 7 Days</p>
+            <h3 className="text-2xl font-black text-emerald-400">{regLast7Days}</h3>
           </div>
-
-          <div className="bg-slate-900 p-5 rounded-3xl border border-slate-800 space-y-1">
-            <div className="flex justify-between items-center text-slate-400">
-              <span className="text-[10px] font-bold text-amber-400 uppercase tracking-widest">Pending / Inactive</span>
-              <Clock className="w-4 h-4 text-amber-400" />
-            </div>
-            <h3 className="text-2xl font-black text-amber-400">{pendingOrInactiveCount}</h3>
+          <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-1 shadow-sm">
+            <p className="text-[10px] font-extrabold text-purple-400 uppercase tracking-wider">This Month</p>
+            <h3 className="text-2xl font-black text-purple-400">{regThisMonth}</h3>
           </div>
-
-          <div className="bg-slate-900 p-5 rounded-3xl border border-slate-800 space-y-1">
-            <div className="flex justify-between items-center text-slate-400">
-              <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-widest">Total Platform Users</span>
-              <Users className="w-4 h-4 text-indigo-400" />
-            </div>
-            <h3 className="text-2xl font-black text-indigo-400">{totalPlatformUsers}</h3>
-          </div>
-
-          <div className="bg-slate-900 p-5 rounded-3xl border border-slate-800 space-y-1">
-            <div className="flex justify-between items-center text-slate-400">
-              <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest">Active Subscriptions</span>
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            </div>
-            <h3 className="text-2xl font-black text-emerald-400">{activeSubsCount}</h3>
-          </div>
-
-          <div className="bg-slate-900 p-5 rounded-3xl border border-slate-800 space-y-1">
-            <div className="flex justify-between items-center text-slate-400">
-              <span className="text-[10px] font-bold text-amber-400 uppercase tracking-widest">Pending Payments</span>
-              <Clock className="w-4 h-4 text-amber-400" />
-            </div>
-            <h3 className="text-2xl font-black text-amber-400">{pendingPaymentsList.length}</h3>
-          </div>
-
-          <div className="bg-slate-900 p-5 rounded-3xl border border-slate-800 space-y-1">
-            <div className="flex justify-between items-center text-slate-400">
-              <span className="text-[10px] font-bold text-purple-400 uppercase tracking-widest">Total Super Admins</span>
-              <Shield className="w-4 h-4 text-purple-400" />
-            </div>
-            <h3 className="text-2xl font-black text-purple-400">{superAdmins.length}</h3>
+          <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-1 shadow-sm">
+            <p className="text-[10px] font-extrabold text-amber-400 uppercase tracking-wider">This Year</p>
+            <h3 className="text-2xl font-black text-amber-400">{regThisYear}</h3>
           </div>
         </div>
 
         {/* SECTION A: CLIENT BUSINESSES */}
         <section className="space-y-4">
-          <div className="flex justify-between items-center">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-slate-900 p-4 rounded-3xl border border-slate-800">
             <h2 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
-              <Building className="w-5 h-5 text-indigo-400" /> Client Businesses ({businesses.length})
+              <Building className="w-5 h-5 text-indigo-400" /> Client Businesses ({filteredBusinesses.length} / {businesses.length})
             </h2>
+
+            {/* BUSINESS REGISTRATION PERIOD FILTER */}
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <span className="text-[11px] font-bold text-slate-400 uppercase">Registration Period:</span>
+              <select
+                value={registrationPeriod}
+                onChange={(e) => setRegistrationPeriod(e.target.value as any)}
+                className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-200 outline-none cursor-pointer"
+              >
+                <option value="ALL">All Time</option>
+                <option value="TODAY">Today</option>
+                <option value="YESTERDAY">Yesterday</option>
+                <option value="LAST_7_DAYS">Last 7 Days</option>
+                <option value="THIS_MONTH">This Month</option>
+                <option value="LAST_MONTH">Last Month</option>
+                <option value="THIS_YEAR">This Year</option>
+                <option value="CUSTOM">Custom Date Range</option>
+              </select>
+
+              <select
+                value={dateSortOrder}
+                onChange={(e) => setDateSortOrder(e.target.value as any)}
+                className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-200 outline-none cursor-pointer"
+              >
+                <option value="newest">Newest First</option>
+                <option value="oldest">Oldest First</option>
+              </select>
+            </div>
           </div>
 
-          {/* SEARCH & FILTERS */}
+          {registrationPeriod === "CUSTOM" && (
+            <div className="bg-slate-900 p-3 rounded-2xl border border-slate-800 flex items-center gap-3 text-xs">
+              <span className="font-bold text-slate-400">From:</span>
+              <input
+                type="date"
+                value={customStartDate}
+                onChange={(e) => setCustomStartDate(e.target.value)}
+                className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-200 outline-none"
+              />
+              <span className="font-bold text-slate-400">To:</span>
+              <input
+                type="date"
+                value={customEndDate}
+                onChange={(e) => setCustomEndDate(e.target.value)}
+                className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-200 outline-none"
+              />
+            </div>
+          )}
+
+          {/* SEARCH & STATUS FILTERS */}
           <form onSubmit={handleSearchSubmit} className="bg-slate-900 p-4 rounded-3xl border border-slate-800 flex flex-col md:flex-row gap-3 justify-between items-center">
             <div className="relative flex-1 w-full flex items-center gap-2">
               <div className="relative flex-1">
@@ -679,16 +706,24 @@ export default function SuperAdminClient({
             </div>
 
             <div className="flex gap-1.5 overflow-x-auto w-full md:w-auto shrink-0">
-              {["ALL", "PENDING", "APPROVED", "REJECTED", "NONE"].map((st) => (
+              {[
+                { id: "ALL", label: "All" },
+                { id: "PENDING", label: "Pending" },
+                { id: "APPROVED", label: "Approved" },
+                { id: "TRIAL_ACTIVE", label: "Trial Active" },
+                { id: "TRIAL_EXPIRED", label: "Trial Expired" },
+                { id: "SUB_ACTIVE", label: "Sub Active" },
+                { id: "SUB_EXPIRED", label: "Sub Expired" },
+              ].map((st) => (
                 <button
-                  key={st}
+                  key={st.id}
                   type="button"
-                  onClick={() => setStatusFilter(st)}
+                  onClick={() => setStatusFilter(st.id)}
                   className={`px-3 py-2 rounded-xl font-black text-[11px] uppercase transition cursor-pointer ${
-                    statusFilter === st ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                    statusFilter === st.id ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-300 hover:bg-slate-700"
                   }`}
                 >
-                  {st}
+                  {st.label}
                 </button>
               ))}
             </div>
@@ -699,7 +734,7 @@ export default function SuperAdminClient({
               <div className="p-12 text-center space-y-2">
                 <Building className="w-10 h-10 text-slate-600 mx-auto" />
                 <p className="text-sm font-bold text-slate-300">No client businesses found matching search or filter criteria.</p>
-                <p className="text-xs text-slate-500">Try adjusting your search query or status filters (e.g. click Clear or select ALL).</p>
+                <p className="text-xs text-slate-500">Try adjusting your search query, registration period, or status filters.</p>
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -708,12 +743,12 @@ export default function SuperAdminClient({
                     <tr>
                       <th className="p-4 w-8"></th>
                       <th className="p-4">Business Name</th>
-                      <th className="p-4">Owner Contact (Email & Phone)</th>
+                      <th className="p-4">Owner Contact</th>
+                      <th className="p-4">Registered Date</th>
                       <th className="p-4">Plan & Amount</th>
                       <th className="p-4">Members (Current / Limit)</th>
                       <th className="p-4">Sub Status</th>
                       <th className="p-4">Payment Status</th>
-                      <th className="p-4">Start Date</th>
                       <th className="p-4">Expiry Date</th>
                       <th className="p-4 text-center">Actions</th>
                     </tr>
@@ -746,120 +781,118 @@ export default function SuperAdminClient({
                             </td>
                             <td className="p-4 font-black text-white">
                               {biz.name}
-                              <span className="block text-[10px] text-slate-400 font-normal">
-                                {biz.city || biz.business_type || "Store"}
-                              </span>
-                            </td>
-                            <td className="p-4 font-mono text-slate-200">
-                              <span className="block font-bold text-white">{ownerEmail}</span>
-                              <span className="block text-[10px] text-indigo-400">{ownerPhone}</span>
+                              <div className="text-[10px] font-bold text-slate-400 uppercase">{biz.business_type || "Store"} • {biz.city || "City N/A"}</div>
                             </td>
                             <td className="p-4">
-                              <span className="font-extrabold text-indigo-400">{sub?.plan || "basic"}</span>
-                              <span className="block text-[10px] text-slate-400 font-bold">₹{sub?.amount || 99}/mo</span>
+                              <div className="font-bold text-slate-200">{ownerEmail}</div>
+                              <div className="text-[11px] text-slate-400">{ownerPhone}</div>
                             </td>
-                            <td className="p-4">
-                              <span className={`font-black text-xs ${currentCount > memberLimit ? "text-rose-400" : "text-emerald-400"}`}>
+                            <td className="p-4 font-bold text-indigo-300">
+                              {formatDateDDMMMYYYY(biz.created_at)}
+                            </td>
+                            <td className="p-4 font-bold">
+                              {sub?.plan || "Basic"} <span className="text-slate-400 font-mono">₹{sub?.amount || 99}</span>
+                            </td>
+                            <td className="p-4 font-bold">
+                              <span className={`px-2.5 py-1 rounded-full text-[11px] font-black ${
+                                currentCount > memberLimit ? "bg-rose-950 text-rose-300 border border-rose-800" : "bg-slate-800 text-slate-200"
+                              }`}>
                                 {currentCount} / {memberLimit}
                               </span>
                             </td>
-                            <td className="p-4 capitalize text-slate-300">
-                              {subStatus}
+                            <td className="p-4">
+                              <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
+                                subStatus === "active" ? "bg-emerald-950 text-emerald-400 border border-emerald-800" :
+                                subStatus === "trial" ? "bg-indigo-950 text-indigo-400 border border-indigo-800" :
+                                "bg-rose-950 text-rose-400 border border-rose-800"
+                              }`}>
+                                {subStatus}
+                              </span>
                             </td>
                             <td className="p-4">
-                              <span className={`px-2.5 py-1 font-black text-[10px] uppercase rounded-full border ${
-                                isApproved ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" :
-                                isPending ? "bg-amber-500/10 text-amber-400 border-amber-500/30" :
-                                isRejected ? "bg-rose-500/10 text-rose-400 border-rose-500/30" :
-                                "bg-slate-800 text-slate-400 border-slate-700"
+                              <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
+                                isApproved ? "bg-emerald-950 text-emerald-400 border border-emerald-800" :
+                                isPending ? "bg-amber-950 text-amber-400 border border-amber-800" :
+                                "bg-slate-800 text-slate-400"
                               }`}>
                                 {payStatus}
                               </span>
                             </td>
-                            <td className="p-4 text-slate-400 font-mono">
-                              {formatDate(sub?.current_period_start || sub?.created_at)}
+                            <td className="p-4 font-mono text-slate-300 text-[11px]">
+                              {sub?.current_period_end ? new Date(sub.current_period_end).toLocaleDateString() : "N/A"}
                             </td>
-                            <td className="p-4 text-slate-300 font-bold font-mono">
-                              {formatDate(sub?.current_period_end)}
-                            </td>
-                            <td className="p-4 text-center" onClick={(e) => e.stopPropagation()}>
-                              <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenEditBiz(biz)}
-                                  className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black rounded-xl text-[10px] transition cursor-pointer inline-flex items-center gap-1 shadow-sm"
-                                  title="Edit Subscription & Limits"
-                                >
-                                  <Sliders className="w-3 h-3" /> Edit
-                                </button>
-                                {isActiveSub ? (
-                                  <button
-                                    type="button"
-                                    disabled={loadingId === biz.id}
-                                    onClick={() => handleDeactivateBiz(biz.id)}
-                                    className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-500 text-white font-black rounded-xl text-[10px] transition cursor-pointer inline-flex items-center gap-1 shadow-sm"
-                                    title="Deactivate Business"
-                                  >
-                                    <Pause className="w-3 h-3" /> Deactivate
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    disabled={loadingId === biz.id}
-                                    onClick={() => handleActivateBiz(biz.id)}
-                                    className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-xl text-[10px] transition cursor-pointer inline-flex items-center gap-1 shadow-sm"
-                                    title="Activate Business"
-                                  >
-                                    <Play className="w-3 h-3" /> Activate
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setBizToPermDelete(biz);
-                                    setConfirmPermNameInput("");
-                                    setPermDeleteModalOpen(true);
-                                  }}
-                                  className="px-2.5 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-400 hover:text-white font-black rounded-xl text-[10px] transition cursor-pointer inline-flex items-center gap-1 shadow-sm"
-                                  title="Permanently Delete Business"
-                                >
-                                  <Trash2 className="w-3 h-3" /> Delete
-                                </button>
-                              </div>
+                            <td className="p-4 text-center space-x-2" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditBiz(biz)}
+                                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-[11px] transition cursor-pointer shadow-sm inline-flex items-center gap-1"
+                              >
+                                <Sliders className="w-3 h-3" /> Edit Sub & Limits
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenPermDelete(biz)}
+                                className="px-2.5 py-1.5 bg-rose-950/80 hover:bg-rose-900 text-rose-300 font-bold rounded-xl text-[11px] transition cursor-pointer inline-flex items-center gap-1 border border-rose-800/50"
+                                title="Permanently delete business and records"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
                             </td>
                           </tr>
 
-                          {/* EXPANDABLE MEMBER ROSTER */}
+                          {/* EXPANDED DETAILS ROW */}
                           {isExpanded && (
-                            <tr className="bg-slate-950/80">
-                              <td colSpan={10} className="p-4 pl-12 border-b border-slate-800">
-                                <div className="space-y-3">
-                                  <h4 className="font-extrabold text-indigo-400 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                                    <Users className="w-3.5 h-3.5" /> Member Roster for {biz.name} ({currentCount} / {memberLimit} Allowed)
+                            <tr className="bg-slate-950/40">
+                              <td colSpan={10} className="p-6 space-y-4">
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                                  <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-1">
+                                    <p className="text-[10px] font-black uppercase text-slate-400">Business Registration Date</p>
+                                    <p className="font-extrabold text-indigo-300 text-sm">{formatDateDDMMMYYYY(biz.created_at)} ({new Date(biz.created_at).toLocaleString()})</p>
+                                  </div>
+                                  <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-1">
+                                    <p className="text-[10px] font-black uppercase text-slate-400">Owner Details</p>
+                                    <p className="font-extrabold text-white text-sm">{ownerProfile?.full_name || ownerAuth?.user_metadata?.full_name || "Owner"}</p>
+                                    <p className="text-slate-300">{ownerEmail} | {ownerPhone}</p>
+                                  </div>
+                                  <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800 space-y-1">
+                                    <p className="text-[10px] font-black uppercase text-slate-400">Subscription & Trial Info</p>
+                                    <p className="font-extrabold text-white text-sm">Plan: {sub?.plan || "Basic"} (₹{sub?.amount || 99}/mo)</p>
+                                    <p className="text-slate-300">Trial Ends: {sub?.trial_ends_at ? new Date(sub.trial_ends_at).toLocaleDateString() : "N/A"}</p>
+                                  </div>
+                                </div>
+
+                                <div className="space-y-2">
+                                  <h4 className="text-xs font-black uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                                    <Users className="w-4 h-4 text-indigo-400" /> Member Roster for {biz.name} ({currentCount} / {memberLimit} Allowed)
                                   </h4>
-                                  {bizMembers.length === 0 ? (
-                                    <p className="text-slate-500 italic text-[11px]">No member records found.</p>
-                                  ) : (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                                      {bizMembers.map((m) => {
-                                        const prof = profileMap.get(m.user_id);
-                                        const authUsr = authUserMap.get(m.user_id);
-                                        const memEmail = authUsr?.email || prof?.email || "N/A";
-                                        const memPhone = prof?.phone || authUsr?.phone || "N/A";
-                                        return (
-                                          <div key={m.id} className="p-3 bg-slate-900 rounded-2xl border border-slate-800 space-y-1">
-                                            <div className="flex justify-between items-center">
-                                              <span className="font-extrabold text-white text-xs">{prof?.full_name || memEmail}</span>
-                                              <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-slate-800 text-indigo-300">{m.role || "STAFF"}</span>
-                                            </div>
-                                            <p className="text-[10px] text-slate-400">Email: {memEmail}</p>
-                                            <p className="text-[10px] text-slate-400">Phone: {memPhone}</p>
-                                            <p className="text-[10px] text-slate-500 font-mono">Joined: {formatDate(m.created_at)}</p>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
+                                  <div className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+                                    {bizMembers.length === 0 ? (
+                                      <p className="p-4 text-xs text-slate-500">No members registered in this business yet.</p>
+                                    ) : (
+                                      <table className="w-full text-left text-xs text-slate-300">
+                                        <thead className="bg-slate-950 text-[10px] text-slate-400 uppercase">
+                                          <tr>
+                                            <th className="p-3">Member ID</th>
+                                            <th className="p-3">User ID</th>
+                                            <th className="p-3">Role</th>
+                                            <th className="p-3">Status</th>
+                                            <th className="p-3">Joined Date</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-800">
+                                          {bizMembers.map((m) => (
+                                            <tr key={m.id}>
+                                              <td className="p-3 font-mono text-slate-400 text-[11px]">{m.id}</td>
+                                              <td className="p-3 font-mono text-slate-400 text-[11px]">{m.user_id}</td>
+                                              <td className="p-3 font-bold uppercase text-indigo-300">{m.role}</td>
+                                              <td className="p-3 font-bold text-emerald-400">{m.status || "Active"}</td>
+                                              <td className="p-3 text-slate-400">{new Date(m.created_at).toLocaleDateString()}</td>
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    )}
+                                  </div>
                                 </div>
                               </td>
                             </tr>
@@ -874,227 +907,188 @@ export default function SuperAdminClient({
           </div>
         </section>
 
-        {/* SECTION B: SUBSCRIPTION PLANS */}
-        <section className="space-y-4">
-          <h2 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
-            <Package className="w-5 h-5 text-indigo-400" /> Subscription Plans Configuration
-          </h2>
-          <div className="bg-slate-900 rounded-3xl border border-slate-800 p-6 space-y-5 shadow-xl">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              {plansList.map((p) => (
-                <div key={p.id} className="p-5 bg-slate-950/60 rounded-2xl border border-slate-800 space-y-3">
-                  <div className="flex justify-between items-center">
-                    <h4 className="font-black text-white text-sm">{p.label}</h4>
-                    <span className="px-2 py-1 bg-indigo-500/10 text-indigo-400 rounded-lg font-bold text-xs">₹{p.amount}/mo</span>
-                  </div>
-                  <p className="text-xs text-slate-400">{p.desc}</p>
-                  <p className="text-[11px] text-slate-400 font-bold">Default Member Limit: <strong className="text-white">{p.defaultLimit} members</strong></p>
-                </div>
-              ))}
+        {/* SECTION B: APP UPDATE CONFIGURATION */}
+        <section className="bg-slate-900 p-6 sm:p-8 rounded-3xl border border-slate-800 space-y-6">
+          <div className="flex justify-between items-center border-b border-slate-800 pb-4">
+            <div>
+              <h2 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
+                <Package className="w-5 h-5 text-indigo-400" /> App Update & Version Configuration
+              </h2>
+              <p className="text-xs text-slate-400">Configure minimum supported Android app versions and force mandatory critical update alerts.</p>
             </div>
           </div>
-        </section>
 
-        {/* SECTION C: PAYMENTS AND APPROVALS */}
-        <section className="space-y-4">
-          <h2 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
-            <CreditCard className="w-5 h-5 text-amber-400" /> Payments & Approvals ({pendingPaymentsList.length})
-          </h2>
-          <div className="bg-slate-900 rounded-3xl border border-slate-800 overflow-hidden shadow-xl">
-            {pendingPaymentsList.length === 0 ? (
-              <div className="p-12 text-center text-xs text-slate-400">No pending subscription payments requiring verification.</div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs text-slate-300">
-                  <thead className="bg-slate-950/60 text-[11px] text-slate-400 uppercase border-b border-slate-800">
-                    <tr>
-                      <th className="p-4">Business</th>
-                      <th className="p-4">Amount</th>
-                      <th className="p-4">Payment Reference (UTR)</th>
-                      <th className="p-4">Submission Date</th>
-                      <th className="p-4">Status</th>
-                      <th className="p-4 text-center">Verify & Approve / Reject</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/80">
-                    {pendingPaymentsList.map((sub) => {
-                      const biz = businessMap.get(sub.business_id);
-                      return (
-                        <tr key={sub.id} className="hover:bg-slate-800/50">
-                          <td className="p-4 font-black text-white">{biz?.name || "Business"}</td>
-                          <td className="p-4 font-extrabold text-indigo-400">₹{sub.amount || 99}</td>
-                          <td className="p-4 font-mono font-bold text-amber-400">{sub.payment_reference || "N/A"}</td>
-                          <td className="p-4 text-slate-400">{formatDate(sub.updated_at || sub.created_at)}</td>
-                          <td className="p-4"><span className="px-2.5 py-1 bg-amber-500/10 text-amber-400 border border-amber-500/30 font-black text-[10px] uppercase rounded-full">Pending</span></td>
-                          <td className="p-4 text-center">
-                            <div className="flex items-center justify-center gap-2">
-                              <button
-                                type="button"
-                                disabled={loadingId === sub.id}
-                                onClick={() => handleReviewPayment(sub.id, "approve")}
-                                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black rounded-xl text-[11px] transition cursor-pointer shadow-sm"
-                              >
-                                Approve
-                              </button>
-                              <button
-                                type="button"
-                                disabled={loadingId === sub.id}
-                                onClick={() => handleReviewPayment(sub.id, "reject")}
-                                className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-black rounded-xl text-[11px] transition cursor-pointer shadow-sm"
-                              >
-                                Reject
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+          <form onSubmit={handleSaveUpdateConfig} className="space-y-4 max-w-xl">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Latest Version</label>
+                <input
+                  type="text"
+                  value={updateConfig.latest_version || ""}
+                  onChange={(e) => setUpdateConfig({ ...updateConfig, latest_version: e.target.value })}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white outline-none focus:border-indigo-500"
+                />
               </div>
-            )}
-          </div>
-        </section>
-
-        {/* SECTION D: SUPER ADMINS */}
-        <section className="space-y-4">
-          <h2 className="text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
-            <Shield className="w-5 h-5 text-purple-400" /> Super Admins ({superAdmins.length})
-          </h2>
-          <div className="bg-slate-900 rounded-3xl border border-slate-800 p-6 space-y-4 shadow-xl">
-            <p className="text-xs text-slate-400">Platform-wide administrators authorized with Super Owner privileges.</p>
-            <div className="space-y-2">
-              {superAdmins.map((adm) => (
-                <div key={adm.id} className="p-4 bg-slate-950/60 rounded-2xl border border-slate-800 flex justify-between items-center text-xs">
-                  <div>
-                    <p className="font-extrabold text-white">Admin ID: {adm.user_id || adm.id}</p>
-                    <p className="text-[10px] text-slate-400 font-mono">Added: {formatDate(adm.created_at)}</p>
-                  </div>
-                  <span className="px-3 py-1 bg-purple-500/20 text-purple-300 font-black rounded-xl text-[10px] uppercase">Super Admin</span>
-                </div>
-              ))}
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">Min Supported Version</label>
+                <input
+                  type="text"
+                  value={updateConfig.min_supported_version || ""}
+                  onChange={(e) => setUpdateConfig({ ...updateConfig, min_supported_version: e.target.value })}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white outline-none focus:border-indigo-500"
+                />
+              </div>
             </div>
-          </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1">Update Message</label>
+              <textarea
+                rows={2}
+                value={updateConfig.update_message || ""}
+                onChange={(e) => setUpdateConfig({ ...updateConfig, update_message: e.target.value })}
+                className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 pt-2">
+              <input
+                type="checkbox"
+                id="isCriticalCheck"
+                checked={Boolean(updateConfig.is_critical)}
+                onChange={(e) => setUpdateConfig({ ...updateConfig, is_critical: e.target.checked })}
+                className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
+              />
+              <label htmlFor="isCriticalCheck" className="text-xs font-bold text-slate-200 cursor-pointer">Mark as Critical Update (Mandatory)</label>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingUpdateConfig}
+              className="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs rounded-xl shadow-md transition cursor-pointer inline-flex items-center gap-2"
+            >
+              {savingUpdateConfig && <Loader2 className="w-4 h-4 animate-spin" />} Save Update Configuration
+            </button>
+          </form>
         </section>
       </main>
 
-      {/* EDIT / ACTIVATE BUSINESS MODAL */}
+      {/* EDIT SUBSCRIPTION & MEMBER LIMIT MODAL */}
       {editBizModalOpen && selectedBizForEdit && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-800 space-y-5 text-xs text-slate-100 max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-center border-b border-slate-800 pb-3">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl space-y-6 animate-in fade-in zoom-in duration-200">
+            <div className="flex justify-between items-center border-b border-slate-800 pb-4">
               <div>
                 <h3 className="text-base font-black text-white">Edit Subscription & Member Limit</h3>
-                <p className="text-[11px] text-indigo-400 mt-0.5">{selectedBizForEdit.name}</p>
+                <p className="text-xs text-slate-400">Configure plan tier, monthly fee and max staff limit for {selectedBizForEdit.name}</p>
               </div>
-              <button onClick={() => setEditBizModalOpen(false)} className="text-slate-400 hover:text-white cursor-pointer p-1"><X className="w-5 h-5" /></button>
+              <button onClick={() => setEditBizModalOpen(false)} className="text-slate-400 hover:text-slate-200 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
-            <form onSubmit={handleSaveBusinessSubscription} className="space-y-4">
+            <form onSubmit={handleSaveBusinessSubscription} className="space-y-5">
               <div>
-                <label className="block text-[11px] font-bold text-slate-300 uppercase mb-2">Subscription Plan *</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {plansList.map((p) => {
-                    const isSelected = editPlanId === p.id;
-                    return (
-                      <div
-                        key={p.id}
-                        onClick={() => {
-                          setEditPlanId(p.id as any);
-                          setEditAmount(p.amount);
-                          setEditMemberLimit(p.defaultLimit);
-                        }}
-                        className={`p-3 rounded-2xl border cursor-pointer text-center transition ${
-                          isSelected ? "bg-indigo-600/20 border-indigo-500 text-white font-bold" : "bg-slate-800/50 border-slate-700 text-slate-400"
-                        }`}
-                      >
-                        <p className="text-xs font-black text-white">{p.label}</p>
-                        <p className="text-[10px] text-indigo-400">₹{p.amount}/mo</p>
-                      </div>
-                    );
-                  })}
+                <label className="block text-[11px] font-bold text-slate-300 uppercase mb-2">Subscription Plan</label>
+                <div className="grid grid-cols-3 gap-3">
+                  {[
+                    { id: "basic", label: "Basic Plan", amount: 99, defaultLimit: 1 },
+                    { id: "pro", label: "Pro Plan", amount: 250, defaultLimit: 5 },
+                    { id: "plus", label: "Plus Plan", amount: 450, defaultLimit: 15 },
+                  ].map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setEditPlanId(p.id as any);
+                        setEditAmount(p.amount);
+                        setEditMemberLimit(p.defaultLimit);
+                      }}
+                      className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                        editPlanId === p.id
+                          ? "bg-indigo-600/20 border-indigo-500 text-white"
+                          : "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700"
+                      }`}
+                    >
+                      <div className="font-black text-xs uppercase">{p.label}</div>
+                      <div className="text-indigo-300 font-mono text-sm mt-1">₹{p.amount}/mo</div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">Max {p.defaultLimit} staff</div>
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-300 uppercase mb-1">Monthly Amount (₹)</label>
                   <input
                     type="number"
-                    step="0.01"
                     min="0"
+                    step="1"
                     required
                     value={editAmount}
                     onChange={(e) => setEditAmount(Number(e.target.value))}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-xl p-3 text-xs font-bold text-slate-200 outline-none focus:border-indigo-500 h-11"
+                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white outline-none focus:border-indigo-500"
                   />
                 </div>
-
                 <div>
                   <label className="block text-[11px] font-bold text-slate-300 uppercase mb-1">Max Member Limit</label>
                   <input
                     type="number"
                     min="1"
+                    max="1000"
                     required
                     value={editMemberLimit}
                     onChange={(e) => setEditMemberLimit(Number(e.target.value))}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-xl p-3 text-xs font-bold text-slate-200 outline-none focus:border-indigo-500 h-11"
+                    className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white outline-none focus:border-indigo-500"
                   />
                 </div>
               </div>
 
-              {(() => {
-                const bizMembers = membersByBiz.get(selectedBizForEdit.id) || [];
-                const isLowering = editMemberLimit < bizMembers.length;
-                if (!isLowering) return null;
-
-                const excessCount = bizMembers.length - editMemberLimit;
-                return (
-                  <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-2xl space-y-2 text-xs">
-                    <p className="font-bold text-amber-300 flex items-center gap-1.5">
-                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" /> Member Limit Reconciliation Warning
-                    </p>
-                    <p className="text-[11px] text-amber-200/90 leading-relaxed">
-                      Current active member count (<strong className="text-white">{bizMembers.length}</strong>) exceeds the new limit (<strong className="text-white">{editMemberLimit}</strong>). Saving will remove <strong className="text-white">{excessCount}</strong> excess non-owner staff memberships for this store.
-                    </p>
-                    <label className="flex items-center gap-2 cursor-pointer pt-1">
-                      <input
-                        type="checkbox"
-                        checked={confirmReconcile}
-                        onChange={(e) => setConfirmReconcile(e.target.checked)}
-                        className="w-4 h-4 rounded border-amber-500 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                      />
-                      <span className="font-extrabold text-amber-200 text-xs">Confirm reconciling {excessCount} excess staff memberships for {selectedBizForEdit.name}</span>
-                    </label>
+              {editMemberLimit < (membersByBiz.get(selectedBizForEdit.id) || []).length && (
+                <div className="p-4 bg-amber-950/80 border border-amber-600/50 rounded-2xl space-y-2 text-xs text-amber-200">
+                  <div className="flex items-center gap-2 font-black">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" /> Member Limit Reconciliation Warning
                   </div>
-                );
-              })()}
+                  <p>
+                    Current active member count (<strong className="text-white">{(membersByBiz.get(selectedBizForEdit.id) || []).length}</strong>) exceeds the new limit (<strong className="text-white">{editMemberLimit}</strong>). Saving will automatically reconcile and remove excess staff memberships (newest non-owner members first).
+                  </p>
+                  <label className="flex items-center gap-2 pt-1 font-bold text-white cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={confirmReconcile}
+                      onChange={(e) => setConfirmReconcile(e.target.checked)}
+                      className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                    />
+                    I understand and confirm member reconciliation.
+                  </label>
+                </div>
+              )}
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-300 uppercase mb-1">Admin Notes / Reference</label>
+                <label className="block text-[11px] font-bold text-slate-300 uppercase mb-1">Admin Audit Note (Optional)</label>
                 <input
                   type="text"
-                  placeholder="e.g. Upgraded via manual super owner review"
                   value={editAdminNote}
                   onChange={(e) => setEditAdminNote(e.target.value)}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-xl p-3 text-xs font-semibold text-slate-200 outline-none focus:border-indigo-500 h-11"
+                  placeholder="e.g. Upgraded per corporate agreement"
+                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white outline-none focus:border-indigo-500"
                 />
               </div>
 
-              <div className="flex gap-3 pt-2">
+              <div className="flex gap-3 pt-3 border-t border-slate-800">
                 <button
                   type="button"
                   onClick={() => setEditBizModalOpen(false)}
-                  className="flex-1 py-3 border border-slate-700 rounded-xl text-xs font-bold text-slate-400 hover:bg-slate-800 cursor-pointer min-h-[44px]"
+                  className="flex-1 py-3 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-xl text-xs transition cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={loadingId === selectedBizForEdit.id}
-                  className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black shadow-md cursor-pointer min-h-[44px]"
+                  className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-black rounded-xl text-xs shadow-md transition cursor-pointer flex items-center justify-center gap-2"
                 >
-                  {loadingId === selectedBizForEdit.id ? "Saving..." : "Save & Activate"}
+                  {loadingId === selectedBizForEdit.id && <Loader2 className="w-4 h-4 animate-spin" />} Save & Activate
                 </button>
               </div>
             </form>
@@ -1102,48 +1096,50 @@ export default function SuperAdminClient({
         </div>
       )}
 
-      {/* PERMANENT DELETE BUSINESS CONFIRMATION MODAL */}
+      {/* PERMANENT DELETE BUSINESS MODAL */}
       {permDeleteModalOpen && bizToPermDelete && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl border border-slate-800 space-y-5 text-xs text-slate-100">
-            <div className="flex justify-between items-center border-b border-slate-800 pb-3">
-              <h3 className="text-base font-black text-rose-400 flex items-center gap-2">
-                <AlertTriangle className="w-5 h-5" /> Permanently Delete Business
-              </h3>
-              <button onClick={() => setPermDeleteModalOpen(false)} className="text-slate-400 hover:text-white cursor-pointer p-1"><X className="w-5 h-5" /></button>
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-5 animate-in fade-in zoom-in duration-200">
+            <div className="flex justify-between items-center border-b border-slate-800 pb-4">
+              <h3 className="text-base font-black text-rose-400">Permanently Delete Business</h3>
+              <button onClick={() => setPermDeleteModalOpen(false)} className="text-slate-400 hover:text-slate-200 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
-            <div className="space-y-2 bg-rose-950/20 p-4 rounded-2xl border border-rose-900/40">
-              <p className="text-slate-200 font-semibold">
-                You are about to <strong className="text-rose-400 font-bold">permanently delete</strong> business <strong className="text-white font-bold">{bizToPermDelete.name}</strong> along with all associated database records and storage files.
+            <div className="space-y-3 text-xs text-slate-300">
+              <p className="font-bold text-rose-300 bg-rose-950/60 p-3 rounded-xl border border-rose-800/50">
+                Warning: This action is completely irreversible. All products, sales, customers, staff memberships, and database records associated with <strong className="text-white">{bizToPermDelete.name}</strong> will be permanently deleted.
               </p>
-              <p className="text-[11px] text-amber-400">
-                Warning: This action is destructive and irreversible. To confirm, please type the exact business name (<strong className="text-white">{bizToPermDelete.name}</strong>) below:
-              </p>
-              <input
-                type="text"
-                placeholder={`Type "${bizToPermDelete.name}" to confirm`}
-                value={confirmPermNameInput}
-                onChange={(e) => setConfirmPermNameInput(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl p-3 text-xs font-bold text-white outline-none focus:border-rose-500 h-11"
-              />
+              <div>
+                <label className="block font-bold text-slate-400 mb-1">
+                  Type business name (<strong className="text-white">{bizToPermDelete.name}</strong>) to confirm:
+                </label>
+                <input
+                  type="text"
+                  value={confirmPermNameInput}
+                  onChange={(e) => setConfirmPermNameInput(e.target.value)}
+                  placeholder={bizToPermDelete.name}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-bold text-white outline-none focus:border-rose-500"
+                />
+              </div>
             </div>
 
-            <div className="flex gap-3 pt-2">
+            <div className="flex gap-3 pt-3 border-t border-slate-800">
               <button
                 type="button"
                 onClick={() => setPermDeleteModalOpen(false)}
-                className="flex-1 py-3 border border-slate-700 rounded-xl text-xs font-bold text-slate-400 hover:bg-slate-800 cursor-pointer min-h-[44px]"
+                className="flex-1 py-3 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-xl text-xs transition cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 disabled={permDeleting || confirmPermNameInput.trim().toLowerCase() !== bizToPermDelete.name.trim().toLowerCase()}
-                onClick={handlePermDeleteConfirm}
-                className="flex-1 py-3 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-md cursor-pointer min-h-[44px] flex items-center justify-center gap-1.5"
+                onClick={handleConfirmPermDelete}
+                className="flex-1 py-3 bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-black rounded-xl text-xs shadow-md transition cursor-pointer flex items-center justify-center gap-2"
               >
-                {permDeleting ? <Loader2 className="w-4 h-4 animate-spin" /> : "Permanently Delete"}
+                {permDeleting && <Loader2 className="w-4 h-4 animate-spin" />} Permanently Delete
               </button>
             </div>
           </div>
@@ -1151,19 +1147,4 @@ export default function SuperAdminClient({
       )}
     </div>
   );
-}
-
-function lowerRole(role: any) {
-  return String(role || "").toLowerCase();
-}
-
-function formatDate(val: any) {
-  if (!val) return "N/A";
-  try {
-    const d = new Date(val);
-    if (isNaN(d.getTime())) return String(val);
-    return d.toISOString().split("T")[0];
-  } catch {
-    return String(val);
-  }
 }

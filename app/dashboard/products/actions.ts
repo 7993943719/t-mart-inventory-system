@@ -36,7 +36,7 @@ export async function saveProductAction(input: {
   barcode: string;
   category: string;
   categoryId?: string | null;
-  purchasePrice?: number;
+  purchasePrice?: number | null;
   sellingPrice: number;
   mrp?: number;
   stockQuantity?: number;
@@ -48,6 +48,10 @@ export async function saveProductAction(input: {
   hsnCode?: string | null;
   gstPercentage?: number | null;
   gstTaxCategory?: string | null;
+  itemType?: 'physical' | 'service';
+  discountType?: 'none' | 'percentage' | 'fixed';
+  discountValue?: number | null;
+  gstCalculationType?: 'Inclusive' | 'Exclusive' | null;
 }) {
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -78,8 +82,38 @@ export async function saveProductAction(input: {
   const role = (member?.role || "").toLowerCase();
   const isOwnerOrAdmin = isOwner || (isMemberActive && (role === "owner" || role === "admin"));
 
-  const initialQty = Number(input.stockQuantity) || 0;
-  const isTrackExpiry = Boolean(input.trackExpiry);
+  const itemType = input.itemType || 'physical';
+  const sellingPrice = Number(input.sellingPrice) || 0;
+  const purchasePrice = input.purchasePrice !== undefined && input.purchasePrice !== null && String(input.purchasePrice).trim() !== "" ? Number(input.purchasePrice) : null;
+
+  if (sellingPrice <= 0) {
+    throw new Error("Selling price must be greater than zero.");
+  }
+
+  if (itemType === 'physical') {
+    if (purchasePrice === null || purchasePrice < 0) {
+      throw new Error("Physical products require a valid non-negative purchase price.");
+    }
+    if (sellingPrice <= purchasePrice) {
+      throw new Error("Selling price must be greater than purchase price.");
+    }
+  }
+
+  // Prevent converting existing physical product to service or vice versa
+  if (input.id) {
+    const { data: existingProd } = await supabase
+      .from("products")
+      .select("item_type")
+      .eq("id", input.id)
+      .single();
+
+    if (existingProd && existingProd.item_type && existingProd.item_type !== itemType) {
+      throw new Error("Cannot change product item type between physical and service after creation.");
+    }
+  }
+
+  const initialQty = itemType === 'service' ? 0 : (Number(input.stockQuantity) || 0);
+  const isTrackExpiry = itemType === 'physical' && Boolean(input.trackExpiry);
 
   // Expiry tracking validation: require opening batch number and expiry date if initial stock > 0
   if (isTrackExpiry && initialQty > 0) {
@@ -88,20 +122,68 @@ export async function saveProductAction(input: {
     }
   }
 
-  // Pure metadata payload including HSN and GST details
+  const baseMrp = Number(input.mrp || input.sellingPrice) || 0;
+  const dType = input.discountType || 'none';
+  const dVal = input.discountValue !== undefined && input.discountValue !== null ? Number(input.discountValue) : 0;
+
+  let finalSellingPrice = baseMrp;
+  if (dType === 'percentage') {
+    if (dVal < 0 || dVal > 100) throw new Error("Percentage discount must be between 0 and 100.");
+    finalSellingPrice = Math.max(0, baseMrp - (baseMrp * (dVal / 100)));
+  } else if (dType === 'fixed') {
+    if (dVal < 0 || dVal > baseMrp) throw new Error("Fixed discount cannot be negative or exceed MRP.");
+    finalSellingPrice = Math.max(0, baseMrp - dVal);
+  } else {
+    if (dVal > 0) throw new Error("Discount value must be 0 when discount type is none.");
+  }
+
+  // Validate GST calculation type on the server.
+  // Only taxable products/services with a positive GST rate require Inclusive/Exclusive.
+  const gstRate =
+    input.gstPercentage !== undefined &&
+    input.gstPercentage !== null &&
+    String(input.gstPercentage).trim() !== ""
+      ? Number(input.gstPercentage)
+      : null;
+  const gstCategory = String(input.gstTaxCategory || "Taxable").trim();
+  const needsGstCalculationType =
+    gstCategory.toLowerCase() === "taxable" &&
+    gstRate !== null &&
+    Number.isFinite(gstRate) &&
+    gstRate > 0;
+
+  if (gstRate !== null && (!Number.isFinite(gstRate) || gstRate < 0 || gstRate > 100)) {
+    throw new Error("GST rate must be between 0 and 100.");
+  }
+
+  let normalizedGstCalculationType: "Inclusive" | "Exclusive" | null = null;
+  if (needsGstCalculationType) {
+    if (
+      input.gstCalculationType !== "Inclusive" &&
+      input.gstCalculationType !== "Exclusive"
+    ) {
+      throw new Error("Please select whether the selling price is GST Inclusive or Exclusive.");
+    }
+    normalizedGstCalculationType = input.gstCalculationType;
+  }
+
+  // Pure metadata payload including HSN/SAC, GST details, and discount fields (purchase_price excluded to enforce secure RPC-only updates)
   const productPayload: any = {
     name: input.name.trim(),
     barcode: input.barcode.trim(),
     category: input.category.trim(),
     category_id: input.categoryId || null,
-    selling_price: Number(input.sellingPrice) || 0,
-    mrp: Number(input.mrp || input.sellingPrice) || 0,
-    minimum_stock: Number(input.minimumStock) || 10,
+    selling_price: finalSellingPrice,
+    mrp: baseMrp,
+    discount_type: dType,
+    discount_value: dVal,
+    minimum_stock: itemType === 'service' ? 0 : (Number(input.minimumStock) || 10),
     unit: input.unit.trim(),
     hsn_code: input.hsnCode?.trim() || null,
-    gst_percentage: input.gstPercentage !== undefined && input.gstPercentage !== null && String(input.gstPercentage).trim() !== "" ? Number(input.gstPercentage) : null,
-    gst_tax_category: input.gstTaxCategory?.trim() || "Taxable",
-    updated_at: new Date().toISOString(),
+    gst_percentage: gstRate,
+    gst_tax_category: gstCategory,
+    gst_calculation_type: normalizedGstCalculationType,
+    item_type: itemType,
   };
 
   let savedProductId = input.id;
@@ -117,7 +199,7 @@ export async function saveProductAction(input: {
     if (error) throw new Error(error.message);
 
     // If input.trackExpiry is explicitly provided on update, use set_product_expiry_tracking RPC
-    if (input.trackExpiry !== undefined) {
+    if (itemType === 'physical' && input.trackExpiry !== undefined) {
       const { error: trackErr } = await supabase.rpc("set_product_expiry_tracking", {
         p_business_id: input.businessId,
         p_product_id: input.id,
@@ -126,7 +208,9 @@ export async function saveProductAction(input: {
         p_expiry_date: input.openingExpiryDate || null,
         p_manufacture_date: null,
       });
-      if (trackErr) throw new Error(`Failed to update expiry tracking: ${trackErr.message}`);
+      if (trackErr) {
+        throw new Error("Failed to update expiry tracking: " + trackErr.message);
+      }
     }
   } else {
     isNewProduct = true;
@@ -145,8 +229,8 @@ export async function saveProductAction(input: {
     if (!newProd?.id) throw new Error("Failed to insert product record.");
     savedProductId = newProd.id;
 
-    // Handle initial opening stock creation for new products when initialQty > 0
-    if (initialQty > 0 && savedProductId) {
+    // Handle initial opening stock creation for new physical products when initialQty > 0
+    if (itemType === 'physical' && initialQty > 0 && savedProductId) {
       const { data: existingInitial } = await supabase
         .from("stock_movements")
         .select("id")
@@ -168,7 +252,7 @@ export async function saveProductAction(input: {
         });
 
         if (stockErr) {
-          throw new Error(`Product saved (ID: ${savedProductId}), but initial stock movement failed: ${stockErr.message}.`);
+          throw new Error("Product saved (ID: " + savedProductId + "), but initial stock movement failed: " + stockErr.message + ".");
         }
       }
 
@@ -183,10 +267,10 @@ export async function saveProductAction(input: {
         });
 
         if (batchErr) {
-          throw new Error(`Product saved (ID: ${savedProductId}) and initial stock logged, but opening batch assignment failed: ${batchErr.message}.`);
+          throw new Error("Product saved (ID: " + savedProductId + ") and initial stock logged, but opening batch assignment failed: " + batchErr.message + ".");
         }
       }
-    } else if (isTrackExpiry && savedProductId) {
+    } else if (itemType === 'physical' && isTrackExpiry && savedProductId) {
       const { error: trackErr } = await supabase.rpc("set_product_expiry_tracking", {
         p_business_id: input.businessId,
         p_product_id: savedProductId,
@@ -196,20 +280,20 @@ export async function saveProductAction(input: {
         p_manufacture_date: null,
       });
       if (trackErr) {
-        throw new Error(`Product saved (ID: ${savedProductId}), but enabling expiry tracking failed: ${trackErr.message}`);
+        throw new Error("Product saved (ID: " + savedProductId + "), but enabling expiry tracking failed: " + trackErr.message);
       }
     }
   }
 
-  // Update purchase_price for verified Owner or Admin via secure RPC if provided
-  if (isOwnerOrAdmin && input.purchasePrice !== undefined && savedProductId) {
+  // Update purchase_price for verified Owner or Admin via secure RPC if provided and item is physical
+  if (itemType === 'physical' && isOwnerOrAdmin && input.purchasePrice !== undefined && savedProductId) {
     const { error: priceErr } = await supabase.rpc("set_product_purchase_price", {
       p_business_id: input.businessId,
       p_product_id: savedProductId,
       p_purchase_price: Number(input.purchasePrice) || 0,
     });
     if (priceErr) {
-      throw new Error(`Product saved (ID: ${savedProductId}), but purchase price update failed: ${priceErr.message}`);
+      throw new Error("Product saved (ID: " + savedProductId + "), but purchase price update failed: " + priceErr.message + ".");
     }
   }
 
@@ -352,13 +436,15 @@ export async function deleteCategoryAction(input: {
 
   await enforceModulePermission(supabase, user.id, input.businessId, "inventory");
 
-  const { data: productsRef } = await supabase
+  const { error } = await supabase
     .from("categories")
     .delete()
     .eq("id", input.categoryId)
     .eq("business_id", input.businessId);
 
-  // ... (keeping deleteCategoryAction implementation robust)
+  if (error) throw new Error(error.message);
+
   revalidatePath("/dashboard/products");
   return { success: true, message: "Category deleted successfully." };
 }
+

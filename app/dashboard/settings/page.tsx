@@ -5,6 +5,10 @@ import Link from "next/link";
 import { SharedDashboardLayout } from "@/components/layout/SharedDashboardLayout";
 import { createClient } from "@/lib/supabase/client";
 import {
+  updateAllowNegativeStockAction,
+  updateBusinessProfileAction,
+} from "./actions";
+import {
   Building,
   Users,
   Boxes,
@@ -19,7 +23,74 @@ import {
   CreditCard,
   CheckCircle2,
   Clock,
+
 } from "lucide-react";
+
+// Default currency by commonly used business country.
+// Currency remains editable for businesses that use a different billing currency.
+const COUNTRY_CURRENCIES: Record<string, string> = {
+  India: "INR",
+  "United States": "USD",
+  "United States of America": "USD",
+  "United Kingdom": "GBP",
+  UAE: "AED",
+  "United Arab Emirates": "AED",
+  Canada: "CAD",
+  Australia: "AUD",
+  Singapore: "SGD",
+  "Saudi Arabia": "SAR",
+  "New Zealand": "NZD",
+  Japan: "JPY",
+  China: "CNY",
+  Germany: "EUR",
+  France: "EUR",
+  Italy: "EUR",
+  Spain: "EUR",
+  Netherlands: "EUR",
+  Ireland: "EUR",
+  Portugal: "EUR",
+  Belgium: "EUR",
+  Austria: "EUR",
+  Finland: "EUR",
+  Greece: "EUR",
+  "South Africa": "ZAR",
+  "Sri Lanka": "LKR",
+  Bangladesh: "BDT",
+  Pakistan: "PKR",
+  Nepal: "NPR",
+  Malaysia: "MYR",
+  Indonesia: "IDR",
+  Thailand: "THB",
+  Philippines: "PHP",
+  Vietnam: "VND",
+  "South Korea": "KRW",
+  Turkey: "TRY",
+  Switzerland: "CHF",
+  Sweden: "SEK",
+  Norway: "NOK",
+  Denmark: "DKK",
+  Brazil: "BRL",
+  Mexico: "MXN",
+  Russia: "RUB",
+  Qatar: "QAR",
+  Kuwait: "KWD",
+  Bahrain: "BHD",
+  Oman: "OMR",
+  Kenya: "KES",
+  Nigeria: "NGN",
+  Egypt: "EGP",
+};
+
+const INDIAN_STATES_AND_UTS = [
+  "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh",
+  "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand",
+  "Karnataka", "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur",
+  "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Punjab", "Rajasthan",
+  "Sikkim", "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh",
+  "Uttarakhand", "West Bengal", "Andaman and Nicobar Islands",
+  "Chandigarh", "Dadra and Nagar Haveli and Daman and Diu",
+  "Delhi", "Jammu and Kashmir", "Ladakh", "Lakshadweep", "Puducherry",
+];
 
 export default function SettingsPage() {
   const [supabase] = useState(() => createClient());
@@ -38,6 +109,9 @@ export default function SettingsPage() {
   const [businessName, setBusinessName] = useState("");
   const [businessPhone, setBusinessPhone] = useState("");
   const [businessEmail, setBusinessEmail] = useState("");
+  const [businessCountry, setBusinessCountry] = useState("India");
+  const [businessState, setBusinessState] = useState("");
+  const [businessCurrency, setBusinessCurrency] = useState("INR");
   const [businessAddress, setBusinessAddress] = useState("");
   const [gstNumber, setGstNumber] = useState("");
 
@@ -82,7 +156,11 @@ export default function SettingsPage() {
             setBusinessPhone(biz.phone || "");
             setBusinessEmail(biz.email || user.email || "");
             setBusinessAddress(biz.address || "");
+            setBusinessCountry(biz.country || "India");
+            setBusinessState(biz.state || "");
+            setBusinessCurrency(biz.currency || COUNTRY_CURRENCIES[biz.country || "India"] || "INR");
             setGstNumber(biz.gst_number || "");
+            setNegativeStock(Boolean(biz.allow_negative_stock));
 
             // Fetch actual subscription record from Supabase
             const { data: sub } = await supabase
@@ -111,34 +189,79 @@ export default function SettingsPage() {
     loadSettings();
   }, [supabase]);
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!business?.id) return;
-    setSubmitting(true);
-    setErrorMsg("");
-    setSuccessMsg("");
+ const handleSaveProfile = async (e: React.FormEvent) => {
+   e.preventDefault();
+   if (!business?.id) return;
 
-    try {
-      const { error } = await supabase
-        .from("businesses")
-        .update({
-          name: businessName,
-          phone: businessPhone,
-          address: businessAddress,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", business.id);
+   setSubmitting(true);
+   setErrorMsg("");
+   setSuccessMsg("");
 
-      if (error) throw new Error(error.message);
+   try {
+     const res = await updateBusinessProfileAction({
+       businessId: business.id,
+       name: businessName,
+       phone: businessPhone,
+       address: businessAddress,
+       country: businessCountry,
+       state: businessState,
+       currency: businessCurrency,
+     });
 
-      setSuccessMsg("Business profile updated successfully!");
-      setTimeout(() => setSuccessMsg(""), 4000);
-    } catch (err: any) {
-      setErrorMsg(err.message || "Failed to update profile");
-    } finally {
-      setSubmitting(false);
-    }
-  };
+     if (!res.success) {
+       throw new Error(res.message || "Failed to update business profile");
+     }
+
+     setBusiness((prev: any) => ({
+       ...prev,
+       name: businessName,
+       phone: businessPhone,
+       address: businessAddress,
+       country: businessCountry,
+       state: businessState,
+       currency: businessCurrency,
+     }));
+
+     setSuccessMsg("Business profile updated successfully!");
+     setTimeout(() => setSuccessMsg(""), 4000);
+   } catch (err: any) {
+     setErrorMsg(err.message || "Failed to update profile");
+   } finally {
+     setSubmitting(false);
+   }
+ };
+
+ const handleSaveInventorySettings = async (e: React.FormEvent) => {
+   e.preventDefault();
+   if (!business?.id) return;
+
+   setSubmitting(true);
+   setErrorMsg("");
+   setSuccessMsg("");
+
+   try {
+     const res = await updateAllowNegativeStockAction({
+       businessId: business.id,
+       allowNegativeStock: negativeStock,
+     });
+
+     if (!res.success) {
+       throw new Error(res.message || "Failed to update inventory settings");
+     }
+
+     setBusiness((prev: any) => ({
+       ...prev,
+       allow_negative_stock: negativeStock,
+     }));
+
+     setSuccessMsg("Inventory settings saved successfully!");
+     setTimeout(() => setSuccessMsg(""), 4000);
+   } catch (err: any) {
+     setErrorMsg(err.message || "Failed to update inventory settings");
+   } finally {
+     setSubmitting(false);
+   }
+ };
 
   const handleGenericSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -313,6 +436,75 @@ export default function SettingsPage() {
                     className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xs font-semibold outline-none focus:border-blue-600"
                     placeholder="Street address or location"
                   />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Country</label>
+                    <input
+                      type="text"
+                      list="tweb-country-options"
+                      value={businessCountry}
+                      onChange={(e) => {
+                        const nextCountry = e.target.value;
+                        setBusinessCountry(nextCountry);
+                        const defaultCurrency = COUNTRY_CURRENCIES[nextCountry];
+                        if (defaultCurrency) setBusinessCurrency(defaultCurrency);
+                        if (nextCountry !== "India") setBusinessState("");
+                      }}
+                      required
+                      autoComplete="country-name"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xs font-semibold outline-none focus:border-blue-600"
+                      placeholder="Enter or select country"
+                    />
+                    <datalist id="tweb-country-options">
+                      {Object.keys(COUNTRY_CURRENCIES).sort().map((country) => (
+                        <option key={country} value={country} />
+                      ))}
+                    </datalist>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      {businessCountry.trim().toLowerCase() === "india" ? "State / Union Territory" : "State / Province"}
+                    </label>
+                    {businessCountry.trim().toLowerCase() === "india" ? (
+                      <select
+                        value={businessState}
+                        onChange={(e) => setBusinessState(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xs font-semibold outline-none focus:border-blue-600"
+                      >
+                        <option value="">Select state / UT (optional)</option>
+                        {INDIAN_STATES_AND_UTS.map((state) => (
+                          <option key={state} value={state}>{state}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={businessState}
+                        onChange={(e) => setBusinessState(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xs font-semibold outline-none focus:border-blue-600"
+                        placeholder="Enter state or province"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Currency</label>
+                  <input
+                    type="text"
+                    value={businessCurrency}
+                    onChange={(e) => setBusinessCurrency(e.target.value.toUpperCase().slice(0, 3))}
+                    required
+                    maxLength={3}
+                    pattern="[A-Za-z]{3}"
+                    title="Enter a 3-letter currency code, for example INR, USD or AED"
+                    className="w-full sm:w-1/2 bg-slate-50 border border-slate-200 rounded-2xl p-3 text-xs font-semibold uppercase outline-none focus:border-blue-600"
+                    placeholder="INR"
+                  />
+                  <p className="mt-1 text-[10px] text-slate-400">Automatically suggested from country. You can change it if your business uses another currency. Use a 3-letter code.</p>
                 </div>
 
                 <div>
@@ -493,7 +685,7 @@ export default function SettingsPage() {
                 <p className="text-xs text-slate-400">Configure stock thresholds and alerts.</p>
               </div>
 
-              <form onSubmit={handleGenericSave} className="space-y-5">
+              <form onSubmit={handleSaveInventorySettings} className="space-y-5">
                 <div className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border">
                   <div>
                     <h4 className="font-extrabold text-xs text-slate-900">Enable Low Stock Alerts</h4>
