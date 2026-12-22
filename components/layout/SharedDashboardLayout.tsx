@@ -64,6 +64,7 @@ export function SharedDashboardLayout({
     { label: "Bills", icon: ShoppingCart, path: "/dashboard/sales" },
     { label: "Customers", icon: UserCheck, path: "/dashboard/customers" },
     { label: "Vendors", icon: Truck, path: "/dashboard/purchases" },
+    { label: "Online Services", icon: Share2, path: "/dashboard/online-services" },
     ...(isOwnerOrAdmin
       ? [
           { label: "KATHA Ledger", icon: Building, path: "/dashboard/balnora" },
