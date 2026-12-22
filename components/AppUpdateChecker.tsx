@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useEffect, useState, useRef } from "react";
 import { usePathname } from "next/navigation";
@@ -59,7 +59,7 @@ export function isVersionOutdated(current: string, minimum: string): boolean {
 
 export function AppUpdateChecker({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [supabase] = useState(() => createClient());
+
   const [checking, setChecking] = useState(true);
   const [currentVersion, setCurrentVersion] = useState<string>(DEFAULT_WEB_VERSION);
   const [updateConfig, setUpdateConfig] = useState<any>(null);
@@ -87,6 +87,7 @@ export function AppUpdateChecker({ children }: { children: React.ReactNode }) {
       setCurrentVersion(resolvedVersion);
 
       try {
+        const supabase = createClient();
         const { data, error } = await supabase
           .from("app_update_config")
           .select("*")
@@ -108,7 +109,7 @@ export function AppUpdateChecker({ children }: { children: React.ReactNode }) {
     }
 
     initializeAndCheck();
-  }, [supabase]);
+  }, []);
 
   // If outdated, block dashboard access UNLESS user is on the /super-admin panel
   if (outdated && updateConfig && !isSuperAdminRoute) {
@@ -125,7 +126,7 @@ export function AppUpdateChecker({ children }: { children: React.ReactNode }) {
               {updateConfig.update_message || "A critical update is available. Please update your app to continue using TWEB."}
             </p>
             <div className="pt-1 text-[11px] text-slate-400 font-mono font-bold">
-              Installed Version: {currentVersion} • Required Minimum: {updateConfig.min_supported_version}
+              Installed Version: {currentVersion} â€¢ Required Minimum: {updateConfig.min_supported_version}
             </div>
           </div>
 
@@ -166,3 +167,4 @@ export function AppUpdateChecker({ children }: { children: React.ReactNode }) {
 
   return <>{children}</>;
 }
+
