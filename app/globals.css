@@ -44,6 +44,9 @@ button {
   width: 272px;
   min-width: 272px;
   height: 100vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
   position: sticky;
   top: 0;
   background: #FFFFFF;
