@@ -29,6 +29,140 @@ export async function deleteProductAction(input: {
   return { success: true, message: "Product deleted successfully." };
 }
 
+export async function deleteStoragePhotoAction(input: {
+  businessId: string;
+  photoUrl: string;
+}) {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    throw new Error("Please log in again.");
+  }
+
+  await enforceModulePermission(supabase, user.id, input.businessId, "inventory");
+
+  if (!input.photoUrl) return { success: true };
+
+  // 1. Require NEXT_PUBLIC_SUPABASE_URL to exist and parse successfully
+  const configuredUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!configuredUrl || typeof configuredUrl !== "string" || configuredUrl.trim() === "") {
+    throw new Error("Security configuration error: NEXT_PUBLIC_SUPABASE_URL is not configured.");
+  }
+
+  let configObj: URL;
+  try {
+    configObj = new URL(configuredUrl);
+  } catch (err) {
+    throw new Error("Security configuration error: Invalid NEXT_PUBLIC_SUPABASE_URL format.");
+  }
+
+  let urlObj: URL;
+  try {
+    urlObj = new URL(input.photoUrl);
+  } catch (err) {
+    throw new Error("Security validation failed: Malformed photo URL.");
+  }
+
+  // 2. Exact protocol & hostname/port validation (no swallowed errors)
+  if (urlObj.protocol !== configObj.protocol) {
+    throw new Error(`Security violation: Storage URL protocol (${urlObj.protocol}) does not match configured Supabase instance (${configObj.protocol}).`);
+  }
+
+  if (urlObj.host !== configObj.host) {
+    throw new Error(`Security violation: Storage URL host/port (${urlObj.host}) does not match configured Supabase instance (${configObj.host}).`);
+  }
+
+  // 3. Exact path validation for product-images bucket
+  const expectedPathPrefix = "/storage/v1/object/public/product-images/";
+  if (!urlObj.pathname.startsWith(expectedPathPrefix)) {
+    throw new Error(`Security validation failed: URL pathname does not start with expected prefix (${expectedPathPrefix}).`);
+  }
+
+  // 4. Reject traversal, backslashes, and duplicate separators
+  if (input.photoUrl.includes("\\") || input.photoUrl.includes("..") || (input.photoUrl.includes("//") && !urlObj.pathname.startsWith("//"))) {
+    throw new Error("Security violation: Malformed storage path containing traversal or duplicate separators.");
+  }
+
+  // 5. Extract and decode storage object path
+  const rawSubpath = urlObj.pathname.substring(expectedPathPrefix.length);
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(rawSubpath);
+  } catch (err) {
+    throw new Error("Security validation failed: Failed to decode storage object path.");
+  }
+
+  // 6. Enforce exact business folder prefix
+  const expectedBusinessPrefix = `products/${input.businessId}/`;
+  if (!decodedPath.startsWith(expectedBusinessPrefix) || decodedPath.includes("..")) {
+    throw new Error("Security violation: Storage object path does not belong to the authorized business folder.");
+  }
+
+  const { error } = await supabase.storage.from("product-images").remove([decodedPath]);
+  if (error) {
+    throw new Error("Failed to delete storage object: " + error.message);
+  }
+
+  return { success: true };
+}
+
+export async function createCategoryAction(input: { businessId: string; name: string }) {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) throw new Error("Authentication required.");
+
+  await enforceModulePermission(supabase, user.id, input.businessId, "inventory");
+
+  const { data, error } = await supabase
+    .from("categories")
+    .insert([{ business_id: input.businessId, name: input.name.trim() }])
+    .select()
+    .single();
+
+  if (error) throw new Error(error.message);
+  revalidatePath("/dashboard/products");
+  return { success: true, category: data, message: "Category created successfully." };
+}
+
+export async function updateCategoryAction(input: { businessId: string; categoryId: string; name: string }) {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) throw new Error("Authentication required.");
+
+  await enforceModulePermission(supabase, user.id, input.businessId, "inventory");
+
+  const { data, error } = await supabase
+    .from("categories")
+    .update({ name: input.name.trim() })
+    .eq("id", input.categoryId)
+    .eq("business_id", input.businessId)
+    .select()
+    .single();
+
+  if (error) throw new Error(error.message);
+  revalidatePath("/dashboard/products");
+  return { success: true, category: data, message: "Category updated successfully." };
+}
+
+export async function deleteCategoryAction(input: { businessId: string; categoryId: string }) {
+  const supabase = await createClient();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) throw new Error("Authentication required.");
+
+  await enforceModulePermission(supabase, user.id, input.businessId, "inventory");
+
+  const { error } = await supabase
+    .from("categories")
+    .delete()
+    .eq("id", input.categoryId)
+    .eq("business_id", input.businessId);
+
+  if (error) throw new Error(error.message);
+  revalidatePath("/dashboard/products");
+  return { success: true, message: "Category deleted successfully." };
+}
+
 export async function saveProductAction(input: {
   id?: string;
   businessId: string;
@@ -52,6 +186,7 @@ export async function saveProductAction(input: {
   discountType?: 'none' | 'percentage' | 'fixed';
   discountValue?: number | null;
   gstCalculationType?: 'Inclusive' | 'Exclusive' | null;
+  imagePath?: string | null;
 }) {
   const supabase = await createClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -167,6 +302,23 @@ export async function saveProductAction(input: {
     normalizedGstCalculationType = input.gstCalculationType;
   }
 
+  const primaryImagePath = input.imagePath !== undefined
+    ? (input.imagePath && typeof input.imagePath === "string" && input.imagePath.trim().length > 0 ? input.imagePath.trim() : null)
+    : undefined;
+
+  // Capture existing image_path for database-first post-save cleanup
+  let oldImagePath: string | null = null;
+  if (input.id) {
+    const { data: currentProd } = await supabase
+      .from("products")
+      .select("image_path")
+      .eq("id", input.id)
+      .single();
+    if (currentProd) {
+      oldImagePath = currentProd.image_path;
+    }
+  }
+
   // Pure metadata payload including HSN/SAC, GST details, and discount fields (purchase_price excluded to enforce secure RPC-only updates)
   const productPayload: any = {
     name: input.name.trim(),
@@ -186,6 +338,10 @@ export async function saveProductAction(input: {
     item_type: itemType,
   };
 
+  if (primaryImagePath !== undefined) {
+    productPayload.image_path = primaryImagePath;
+  }
+
   let savedProductId = input.id;
   let isNewProduct = false;
 
@@ -197,6 +353,25 @@ export async function saveProductAction(input: {
       .eq("id", input.id)
       .eq("business_id", input.businessId);
     if (error) throw new Error(error.message);
+
+    // Database save succeeded! Now safe to clean up old image if replaced or removed
+    if (oldImagePath && oldImagePath !== primaryImagePath) {
+      try {
+        const expectedPrefix = `products/${input.businessId}/`;
+        if (oldImagePath.includes(expectedPrefix)) {
+          const urlObj = new URL(oldImagePath);
+          const pathSegments = urlObj.pathname.split("/product-images/");
+          if (pathSegments.length > 1) {
+            const oldStoragePath = decodeURIComponent(pathSegments[1]);
+            if (oldStoragePath.startsWith(expectedPrefix) && !oldStoragePath.includes("..")) {
+              await supabase.storage.from("product-images").remove([oldStoragePath]);
+            }
+          }
+        }
+      } catch (cleanupErr) {
+        console.warn("Non-fatal: Failed to clean up old storage image after DB save:", cleanupErr);
+      }
+    }
 
     // If input.trackExpiry is explicitly provided on update, use set_product_expiry_tracking RPC
     if (itemType === 'physical' && input.trackExpiry !== undefined) {
@@ -300,151 +475,3 @@ export async function saveProductAction(input: {
   revalidatePath("/dashboard/products");
   return { success: true, message: "Product saved successfully.", productId: savedProductId };
 }
-
-export async function createCategoryAction(input: {
-  businessId: string;
-  name: string;
-}) {
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    throw new Error("Please log in again.");
-  }
-
-  await enforceModulePermission(supabase, user.id, input.businessId, "inventory");
-
-  const name = String(input.name || "").trim();
-  if (!name) {
-    throw new Error("Category name is required.");
-  }
-
-  const { data: existing, error: checkErr } = await supabase
-    .from("categories")
-    .select("id")
-    .eq("business_id", input.businessId)
-    .ilike("name", name)
-    .maybeSingle();
-
-  if (checkErr) {
-    if (checkErr.code === "42P01" || checkErr.message?.includes("does not exist")) {
-      throw new Error("Categories table is not yet set up in database. Please apply Migration 025.");
-    }
-    throw new Error(checkErr.message);
-  }
-
-  if (existing) {
-    throw new Error(`Category "${name}" already exists.`);
-  }
-
-  const { data, error } = await supabase
-    .from("categories")
-    .insert([{ business_id: input.businessId, name, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }])
-    .select()
-    .single();
-
-  if (error) {
-    if (error.code === "42P01" || error.message?.includes("does not exist")) {
-      throw new Error("Categories table is not yet set up in database. Please apply Migration 025.");
-    }
-    throw new Error(error.message);
-  }
-
-  revalidatePath("/dashboard/products");
-  return { success: true, message: "Category created successfully.", category: data };
-}
-
-export async function updateCategoryAction(input: {
-  businessId: string;
-  categoryId: string;
-  name: string;
-}) {
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    throw new Error("Please log in again.");
-  }
-
-  await enforceModulePermission(supabase, user.id, input.businessId, "inventory");
-
-  const name = String(input.name || "").trim();
-  if (!name) {
-    throw new Error("Category name is required.");
-  }
-
-  const { data: existing, error: checkErr } = await supabase
-    .from("categories")
-    .select("id")
-    .eq("business_id", input.businessId)
-    .ilike("name", name)
-    .neq("id", input.categoryId)
-    .maybeSingle();
-
-  if (checkErr) {
-    if (checkErr.code === "42P01" || checkErr.message?.includes("does not exist")) {
-      throw new Error("Categories table is not yet set up in database. Please apply Migration 025.");
-    }
-    throw new Error(checkErr.message);
-  }
-
-  if (existing) {
-    throw new Error(`Category "${name}" already exists.`);
-  }
-
-  const { data: oldCat } = await supabase
-    .from("categories")
-    .select("name")
-    .eq("id", input.categoryId)
-    .single();
-
-  const { error } = await supabase
-    .from("categories")
-    .update({ name, updated_at: new Date().toISOString() })
-    .eq("id", input.categoryId)
-    .eq("business_id", input.businessId);
-
-  if (error) {
-    if (error.code === "42P01" || error.message?.includes("does not exist")) {
-      throw new Error("Categories table is not yet set up in database. Please apply Migration 025.");
-    }
-    throw new Error(error.message);
-  }
-
-  if (oldCat?.name) {
-    await supabase
-      .from("products")
-      .update({ category: name, updated_at: new Date().toISOString() })
-      .eq("category_id", input.categoryId)
-      .eq("business_id", input.businessId);
-  }
-
-  revalidatePath("/dashboard/products");
-  return { success: true, message: "Category renamed successfully." };
-}
-
-export async function deleteCategoryAction(input: {
-  businessId: string;
-  categoryId: string;
-}) {
-  const supabase = await createClient();
-  const { data: { user }, error: authError } = await supabase.auth.getUser();
-
-  if (authError || !user) {
-    throw new Error("Please log in again.");
-  }
-
-  await enforceModulePermission(supabase, user.id, input.businessId, "inventory");
-
-  const { error } = await supabase
-    .from("categories")
-    .delete()
-    .eq("id", input.categoryId)
-    .eq("business_id", input.businessId);
-
-  if (error) throw new Error(error.message);
-
-  revalidatePath("/dashboard/products");
-  return { success: true, message: "Category deleted successfully." };
-}
-

@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { SharedDashboardLayout } from "@/components/layout/SharedDashboardLayout";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
-import { X } from "lucide-react";
+import { X, Image as ImageIcon } from "lucide-react";
 import { Product, ProductBatch } from "@/lib/types";
 import { AddProductModal } from "@/components/dashboard/AddProductModal";
 import { AdjustStockModal } from "@/components/dashboard/AdjustStockModal";
@@ -553,7 +553,18 @@ export default function ProductsPage() {
                         onClick={() => router.push(`/dashboard/products/${p.id}`)}
                         className="hover:bg-slate-50 cursor-pointer"
                       >
-                        <td className="p-4 font-bold text-slate-900 underline decoration-indigo-300 hover:text-indigo-600 transition">{p.name}</td>
+                        <td className="p-4 font-bold text-slate-900 underline decoration-indigo-300 hover:text-indigo-600 transition">
+                          <div className="flex items-center gap-3">
+                            {(p as any).image_path ? (
+                              <img src={(p as any).image_path} alt={p.name} className="w-12 h-12 rounded-xl object-contain bg-slate-100 shrink-0 border border-slate-200" />
+                            ) : (
+                              <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400 shrink-0 border border-slate-200">
+                                <ImageIcon className="w-5 h-5 opacity-50" />
+                              </div>
+                            )}
+                            <span>{p.name}</span>
+                          </div>
+                        </td>
                         <td className="p-4 font-mono text-[11px] text-slate-500">{p.barcode || "—"}</td>
                         <td className="p-4">{p.category}</td>
                         {isOwnerOrAdmin && <td className="p-4 text-slate-600">{p.purchase_price !== null && p.purchase_price !== undefined ? `₹${p.purchase_price}` : "—"}</td>}
