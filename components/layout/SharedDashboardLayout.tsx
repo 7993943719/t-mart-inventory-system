@@ -274,12 +274,12 @@ const styles: any = {
   nav: {
     display: "flex",
     flexDirection: "column",
-    gap: "4px",
+    gap: "3px",
     padding: "0 12px",
   },
   navButton: {
     width: "100%",
-    minHeight: "44px",
+    minHeight: "38px",
     border: "none",
     borderRadius: "12px",
     background: "transparent",
@@ -301,12 +301,12 @@ const styles: any = {
   },
   sidebarBottom: {
     marginTop: "auto",
-    padding: "16px 12px 20px",
+    padding: "12px 12px 14px",
     borderTop: "1px solid #edf0f5",
   },
   shareAppButton: {
     width: "100%",
-    minHeight: "44px",
+    minHeight: "40px",
     border: "none",
     borderRadius: "12px",
     background: "linear-gradient(135deg, #2563eb, #4f46e5)",
@@ -322,7 +322,7 @@ const styles: any = {
   },
   logoutButton: {
     width: "100%",
-    minHeight: "44px",
+    minHeight: "40px",
     border: "none",
     borderRadius: "12px",
     background: "#fff1f2",

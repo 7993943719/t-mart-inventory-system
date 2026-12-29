@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { SharedDashboardLayout } from "@/components/layout/SharedDashboardLayout";
 import { createClient } from "@/lib/supabase/client";
 import { Product } from "@/lib/types";
+import { MobileBillingCart } from "@/components/billing/MobileBillingCart";
 import {
   ReceiptText,
   Search,
@@ -1308,16 +1309,23 @@ function BillingContent() {
                 </button>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full table-fixed text-left border-collapse text-[10px]">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-slate-400 uppercase tracking-wider font-black text-[10px]">
-                      <th className="px-1.5 py-2">Product Name</th>
-                      <th className="px-1.5 py-2">MRP</th>
-                      <th className="px-1.5 py-2">Sale Price</th>
-                      <th className="px-1.5 py-2">Discount</th>
-                      <th className="px-1.5 py-2">Quantity</th>
-                      <th className="px-1.5 py-2">GST %</th>
+              <div>
+                <MobileBillingCart
+                  evaluatedCartItems={evaluatedCartItems}
+                  onUpdateQuantity={handleUpdateQuantity}
+                  onRemoveItem={handleRemoveItem}
+                  formatCurrency={formatCurrency}
+                />
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full table-fixed text-left border-collapse text-[10px]">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-400 uppercase tracking-wider font-black text-[10px]">
+                        <th className="px-1.5 py-2">Product Name</th>
+                        <th className="px-1.5 py-2">MRP</th>
+                        <th className="px-1.5 py-2">Sale Price</th>
+                        <th className="px-1.5 py-2">Discount</th>
+                        <th className="px-1.5 py-2">Quantity</th>
+                        <th className="px-1.5 py-2">GST %</th>
                       <th className="px-1.5 py-2">GST Amount (₹)</th>
                       <th className="px-1.5 py-2">{isTelangana ? "CGST (₹)" : "IGST (₹)"}</th>
                       <th className="px-1.5 py-2">{isTelangana ? "SGST (₹)" : "—"}</th>
@@ -1423,6 +1431,7 @@ function BillingContent() {
                     })}
                   </tbody>
                 </table>
+              </div>
               </div>
             )}
           </div>
