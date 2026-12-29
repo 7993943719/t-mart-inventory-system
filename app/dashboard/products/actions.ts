@@ -80,7 +80,7 @@ export async function deleteStoragePhotoAction(input: {
   }
 
   // 4. Reject traversal, backslashes, and duplicate separators
-  if (input.photoUrl.includes("\\") || input.photoUrl.includes("..") || (input.photoUrl.includes("//") && !urlObj.pathname.startsWith("//"))) {
+  if (input.photoUrl.includes("\\") || input.photoUrl.includes("..") || urlObj.pathname.includes("//")) {
     throw new Error("Security violation: Malformed storage path containing traversal or duplicate separators.");
   }
 
@@ -305,6 +305,23 @@ export async function saveProductAction(input: {
   const primaryImagePath = input.imagePath !== undefined
     ? (input.imagePath && typeof input.imagePath === "string" && input.imagePath.trim().length > 0 ? input.imagePath.trim() : null)
     : undefined;
+
+  // Validate product photo URL against this Supabase project and business.
+  if (primaryImagePath) {
+    const configuredUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    if (!configuredUrl) throw new Error('Supabase URL configuration is missing.');
+    const configured = new URL(configuredUrl);
+    const photoUrl = new URL(primaryImagePath);
+    const prefix = '/storage/v1/object/public/product-images/';
+    if (photoUrl.origin !== configured.origin || photoUrl.username || photoUrl.password || photoUrl.search || photoUrl.hash || !photoUrl.pathname.startsWith(prefix)) {
+      throw new Error('Invalid product photo URL or bucket.');
+    }
+    const objectPath = decodeURIComponent(photoUrl.pathname.slice(prefix.length));
+    const businessPrefix = `products/${input.businessId}/`;
+    if (objectPath.includes('\\') || objectPath.split('/').some(part => part === '.' || part === '..') || !objectPath.startsWith(businessPrefix) || objectPath.length <= businessPrefix.length) {
+      throw new Error('Product photo does not belong to this business.');
+    }
+  }
 
   // Capture existing image_path for database-first post-save cleanup
   let oldImagePath: string | null = null;
