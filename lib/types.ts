@@ -37,6 +37,7 @@ export interface Product {
   track_expiry?: boolean;
   batches?: ProductBatch[];
   image_url?: string | null;
+  image_path?: string | null;
   hsn_code?: string | null;
   gst_percentage?: number | null;
   gst_tax_category?: string | null;
