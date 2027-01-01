@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { saveProductAction } from "@/app/dashboard/products/actions";
 import { Loader2 } from "lucide-react";
+import { ProductImageGalleryUploader } from "@/components/products/ProductImageGalleryUploader";
 
 interface AddProductModalProps {
   onClose: () => void;
@@ -31,6 +32,10 @@ export function AddProductModal({ onClose, onSuccess, initialProduct, onOpenExis
   const [minimumStock, setMinimumStock] = useState<number>(initialProduct?.minimum_stock ?? 10);
   const [unit, setUnit] = useState(initialProduct?.unit || "Piece");
   const [gstCalculationType, setGstCalculationType] = useState<"Inclusive" | "Exclusive" | "">(initialProduct?.gst_calculation_type === "Inclusive" || initialProduct?.gst_calculation_type === "Exclusive" ? initialProduct.gst_calculation_type : "");
+
+  // Single Photo State (One Photo per Product)
+  const [photoUrl, setPhotoUrl] = useState<string | null>(initialProduct?.image_path || null);
+  const [activeBizId, setActiveBizId] = useState<string>("");
 
   const handleMrpChange = (newMrp: number | string) => {
     setMrp(newMrp);
@@ -154,6 +159,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct, onOpenExis
       setGstCalculationType(initialProduct.gst_calculation_type || "");
       setTrackExpiry(Boolean(initialProduct.track_expiry));
       setBatchesList(initialProduct.batches || []);
+      setPhotoUrl(initialProduct.image_path || null);
     } else {
       setItemType("physical");
       setName("");
@@ -174,6 +180,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct, onOpenExis
       setGstCalculationType("");
       setTrackExpiry(false);
       setBatchesList([]);
+      setPhotoUrl(null);
     }
   }, [initialProduct]);
 
@@ -212,6 +219,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct, onOpenExis
 
         if (memberships && memberships.length > 0) {
           const bizId = memberships[0].business_id;
+          setActiveBizId(bizId);
           const { data: cats } = await supabase
             .from("categories")
             .select("*")
@@ -435,6 +443,7 @@ export function AddProductModal({ onClose, onSuccess, initialProduct, onOpenExis
             ? gstCalculationType
             : null,
         itemType: itemType,
+        imagePath: photoUrl || null,
       });
 
       if (res && res.success) {
@@ -572,6 +581,15 @@ export function AddProductModal({ onClose, onSuccess, initialProduct, onOpenExis
           {/* SCROLLABLE FORM BODY */}
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "24px" }}>
 
+            {/* SINGLE PRODUCT PHOTO UPLOADER */}
+            <div style={{ marginBottom: "20px", background: "#F8FAFC", padding: "16px", borderRadius: "14px", border: "1px solid #E2E8F0" }}>
+              <ProductImageGalleryUploader
+                businessId={activeBizId}
+                existingImage={photoUrl}
+                onImageChange={setPhotoUrl}
+              />
+            </div>
+
             {/* ITEM TYPE SELECTOR */}
             <div style={{ marginBottom: "20px", background: "#F1F5F9", padding: "14px", borderRadius: "14px" }}>
               <label style={labelStyle}>Item Type *</label>
@@ -611,185 +629,88 @@ export function AddProductModal({ onClose, onSuccess, initialProduct, onOpenExis
                     padding: "12px",
                     borderRadius: "10px",
                     border: itemType === "service" ? "2px solid #7C3AED" : "1px solid #CBD5E1",
-                    background: itemType === "service" ? "#FAF5FF" : "#FFFFFF",
-                    color: itemType === "service" ? "#7C3AED" : "#475569",
+                    background: itemType === "service" ? "#F5F3FF" : "#FFFFFF",
+                    color: itemType === "service" ? "#5B21B6" : "#475569",
                     fontWeight: 800,
                     fontSize: "12px",
                     cursor: initialProduct ? "not-allowed" : "pointer",
                     opacity: initialProduct ? 0.7 : 1,
                   }}
                 >
-                  🛠 Service
+                  🛠️ Service
                 </button>
               </div>
-              {initialProduct && (
-                <p style={{ fontSize: "10px", color: "#64748B", marginTop: "6px", fontStyle: "italic" }}>
-                  Note: Item type cannot be changed after creation to preserve historical audit and transaction integrity.
-                </p>
-              )}
             </div>
 
-            {/* BASIC INFORMATION */}
-            <div style={{ marginBottom: "20px" }}>
-              <h3 style={{ fontSize: "13px", color: itemType === 'service' ? "#7C3AED" : "#2563EB", marginBottom: "12px", fontWeight: 800, textTransform: "uppercase" }}>
-                Basic Information
-              </h3>
+            {/* BASIC DETAILS */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", marginBottom: "16px" }}>
+              <div>
+                <label style={labelStyle}>Name *</label>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Basmati Rice 5kg"
+                  style={inputStyle}
+                  required
+                />
+              </div>
 
-              <div style={{ display: "grid", gap: "14px" }}>
-                <div>
-                  <label style={labelStyle}>{itemType === 'service' ? "Service Name *" : "Product Name *"}</label>
-                  <input
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => { setName(e.target.value); setExistingProduct(null); }}
-                    placeholder={itemType === 'service' ? "e.g. Delivery Service" : "Enter product name"}
-                    style={inputStyle}
-                  />
-                </div>
-
-                <div>
-                  <label style={labelStyle}>{itemType === 'service' ? "Service Code / SKU" : "SKU / Barcode *"}</label>
-                  <input
-                    type="text"
-                    required={itemType === 'physical'}
-                    value={barcode}
-                    onChange={(e) => { setBarcode(e.target.value); setExistingProduct(null); }}
-                    placeholder={itemType === 'service' ? "e.g. SRV-001 (Optional)" : "Enter SKU or scan barcode"}
-                    style={inputStyle}
-                  />
-                </div>
-
-                <div>
-                  <label style={labelStyle}>Category</label>
-                  <select
-                    value={isAddingNewCat ? "__NEW__" : category}
-                    onChange={(e) => {
-                      if (e.target.value === "__NEW__") {
-                        setIsAddingNewCat(true);
-                        setCategory("");
-                        setCategoryId(null);
-                      } else {
-                        setIsAddingNewCat(false);
-                        const found = categoriesList.find(c => c.name === e.target.value);
-                        setCategory(e.target.value);
-                        setCategoryId(found ? found.id : null);
-                      }
-                    }}
-                    style={inputStyle}
-                  >
-                    {categoriesList.map((c) => (
-                      <option key={c.id} value={c.name}>{c.name}</option>
-                    ))}
-                    <option value="__NEW__">+ Add New Category...</option>
-                  </select>
-
-                  {isAddingNewCat && (
-                    <input
-                      type="text"
-                      required
-                      placeholder="Enter new category name..."
-                      value={category}
-                      onChange={(e) => setCategory(e.target.value)}
-                      style={{ ...inputStyle, marginTop: "8px" }}
-                    />
-                  )}
-                </div>
-
-                <div>
-                  <label style={labelStyle}>Unit</label>
-                  {itemType === 'service' ? (
-                    <select
-                      value={unit}
-                      onChange={(e) => setUnit(e.target.value)}
-                      style={inputStyle}
-                    >
-                      <option value="Per Service">Per Service</option>
-                      <option value="Per Hour">Per Hour</option>
-                      <option value="Per Visit">Per Visit</option>
-                      <option value="Per Day">Per Day</option>
-                      <option value="Piece">Piece</option>
-                    </select>
-                  ) : (
-                    <select
-                      value={unit}
-                      onChange={(e) => setUnit(e.target.value)}
-                      style={inputStyle}
-                    >
-                      <option value="Piece">Piece</option>
-                      <option value="Kg">Kg</option>
-                      <option value="Litre">Litre</option>
-                      <option value="Box">Box</option>
-                      <option value="Pack">Pack</option>
-                      <option value="Gram">Gram</option>
-                      <option value="Ml">Ml</option>
-                    </select>
-                  )}
-                </div>
+              <div>
+                <label style={labelStyle}>SKU / Barcode *</label>
+                <input
+                  type="text"
+                  value={barcode}
+                  onChange={(e) => setBarcode(e.target.value)}
+                  style={inputStyle}
+                  required
+                />
               </div>
             </div>
 
-            {/* PRICING */}
-            <div style={{
-              background: itemType === 'service' ? "#FAF5FF" : "#F0FDF4",
-              border: `1px solid ${itemType === 'service' ? "#F3E8FF" : "#DCFCE7"}`,
-              borderRadius: "14px",
-              padding: "16px",
-              marginBottom: "16px",
-            }}>
-              <h3 style={{ fontSize: "13px", color: itemType === 'service' ? "#7C3AED" : "#16A34A", marginTop: 0, marginBottom: "12px", fontWeight: 800, textTransform: "uppercase" }}>
-                Pricing
-              </h3>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* PRICING DETAILS */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "16px", marginBottom: "16px" }}>
+              {itemType === 'physical' && (
                 <div>
-                  <label style={labelStyle}>
-                    {itemType === 'service' ? "Cost Price ₹ (Optional)" : "Purchase Price ₹ *"}
-                  </label>
+                  <label style={labelStyle}>Purchase Price (₹) *</label>
                   <input
                     type="number"
-                    min="0"
-                    step="0.01"
-                    required={itemType === 'physical'}
                     value={purchasePrice}
-                    onChange={(e) => setPurchasePrice(e.target.value === "" ? "" : Number(e.target.value))}
-                    placeholder={itemType === 'service' ? "Optional (Leave blank if unknown)" : "0.00"}
+                    onChange={(e) => setPurchasePrice(e.target.value)}
                     style={inputStyle}
-                  />
-                </div>
-
-                <div>
-                  <label style={labelStyle}>MRP ₹ *</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
                     required
-                    value={mrp}
-                    onChange={(e) => handleMrpChange(e.target.value === "" ? "" : Number(e.target.value))}
-                    placeholder="0.00"
-                    style={inputStyle}
                   />
                 </div>
+              )}
 
-                <div>
-                  <label style={labelStyle}>Selling Price ₹ *</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    required
-                    value={sellingPrice}
-                    onChange={(e) => handleSellingPriceChange(e.target.value === "" ? "" : Number(e.target.value))}
-                    placeholder="0.00"
-                    style={inputStyle}
-                  />
-                </div>
+              <div>
+                <label style={labelStyle}>MRP (₹)</label>
+                <input
+                  type="number"
+                  value={mrp}
+                  onChange={(e) => handleMrpChange(e.target.value)}
+                  style={inputStyle}
+                />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
+              <div>
+                <label style={labelStyle}>Selling Price (₹) *</label>
+                <input
+                  type="number"
+                  value={sellingPrice}
+                  onChange={(e) => handleSellingPriceChange(e.target.value)}
+                  style={inputStyle}
+                  required
+                />
+              </div>
+            </div>
+
+            {/* DISCOUNT SECTION */}
+            <div style={{ marginBottom: "16px", background: "#F8FAFC", padding: "14px", borderRadius: "14px", border: "1px solid #E2E8F0" }}>
+              <label style={labelStyle}>Discount Options</label>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "10px" }}>
                 <div>
-                  <label style={labelStyle}>Discount Type</label>
+                  <span style={{ fontSize: "11px", fontWeight: 700, color: "#64748B", display: "block", marginBottom: "4px" }}>Discount Type</span>
                   <select
                     value={discountType}
                     onChange={(e) => handleDiscountTypeChange(e.target.value as any)}
@@ -800,203 +721,188 @@ export function AddProductModal({ onClose, onSuccess, initialProduct, onOpenExis
                     <option value="fixed">Fixed Amount (₹)</option>
                   </select>
                 </div>
-
-                {discountType !== "none" && (
+                {discountType !== 'none' && (
                   <div>
-                    <label style={labelStyle}>
-                      {discountType === "percentage" ? "Discount Percentage (%) *" : "Discount Amount (₹) *"}
-                    </label>
+                    <span style={{ fontSize: "11px", fontWeight: 700, color: "#64748B", display: "block", marginBottom: "4px" }}>
+                      {discountType === 'percentage' ? 'Discount Percentage (%)' : 'Discount Amount (₹)'}
+                    </span>
                     <input
                       type="number"
-                      min="0"
-                      max={discountType === "percentage" ? "100" : String(mrp)}
-                      step="0.01"
-                      required
                       value={discountValue}
-                      onChange={(e) => handleDiscountValueChange(e.target.value === "" ? "" : Number(e.target.value))}
-                      placeholder={discountType === "percentage" ? "e.g. 10" : "e.g. 50"}
+                      onChange={(e) => handleDiscountValueChange(e.target.value)}
                       style={inputStyle}
+                      min="0"
+                      max={discountType === 'percentage' ? "100" : undefined}
+                      step={discountType === 'percentage' ? "0.1" : "1"}
                     />
                   </div>
                 )}
               </div>
+              <div style={{ fontSize: "11px", fontWeight: 700, color: "#059669" }}>
+                Effective Selling Price after discount: ₹{finalSellingPrice.toFixed(2)}
+              </div>
+            </div>
 
-              {discountType !== "none" && (
-                <div className="mt-3 p-3 bg-white rounded-xl border border-emerald-200 flex justify-between items-center text-xs font-bold text-emerald-800">
-                  <span>Final Selling Price (Calculated):</span>
-                  <span className="text-sm font-black text-emerald-600">₹{finalSellingPrice.toFixed(2)}</span>
+            {/* GST & TAXATION SECTION */}
+            <div style={{ marginBottom: "16px", background: "#F8FAFC", padding: "14px", borderRadius: "14px", border: "1px solid #E2E8F0" }}>
+              <label style={labelStyle}>GST & Taxation (Optional)</label>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "10px" }}>
+                <div>
+                  <span style={{ fontSize: "11px", fontWeight: 700, color: "#64748B", display: "block", marginBottom: "4px" }}>HSN / SAC Code</span>
+                  <input
+                    type="text"
+                    value={hsnCode}
+                    onChange={(e) => setHsnCode(e.target.value)}
+                    placeholder="e.g. 1006"
+                    style={inputStyle}
+                  />
+                </div>
+                <div>
+                  <span style={{ fontSize: "11px", fontWeight: 700, color: "#64748B", display: "block", marginBottom: "4px" }}>GST Rate (%)</span>
+                  <select
+                    value={gstPercentage}
+                    onChange={(e) => setGstPercentage(e.target.value)}
+                    style={inputStyle}
+                  >
+                    <option value="">0% (None / Exempt)</option>
+                    <option value="5">5%</option>
+                    <option value="12">12%</option>
+                    <option value="18">18%</option>
+                    <option value="28">28%</option>
+                  </select>
+                </div>
+              </div>
+
+              {showGstPricingType && (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginTop: "10px" }}>
+                  <div>
+                    <span style={{ fontSize: "11px", fontWeight: 700, color: "#64748B", display: "block", marginBottom: "4px" }}>Tax Category</span>
+                    <select
+                      value={gstTaxCategory}
+                      onChange={(e) => setGstTaxCategory(e.target.value)}
+                      style={inputStyle}
+                    >
+                      <option value="Taxable">Taxable</option>
+                      <option value="Exempt">Exempt</option>
+                      <option value="Nil Rated">Nil Rated</option>
+                    </select>
+                  </div>
+                  <div>
+                    <span style={{ fontSize: "11px", fontWeight: 700, color: "#64748B", display: "block", marginBottom: "4px" }}>Pricing Type *</span>
+                    <select
+                      value={gstCalculationType}
+                      onChange={(e) => setGstCalculationType(e.target.value as any)}
+                      style={inputStyle}
+                      required={showGstPricingType}
+                    >
+                      <option value="">-- Select Inclusive / Exclusive --</option>
+                      <option value="Inclusive">Inclusive (GST included in Selling Price)</option>
+                      <option value="Exclusive">Exclusive (GST added on top)</option>
+                    </select>
+                  </div>
                 </div>
               )}
             </div>
 
-            {/* GST & HSN/SAC DETAILS */}
-            <div style={{
-              background: "#FAF5FF",
-              border: "1px solid #F3E8FF",
-              borderRadius: "14px",
-              padding: "16px",
-              marginBottom: "16px",
-            }}>
-              <h3 style={{ fontSize: "13px", color: "#7C3AED", marginTop: 0, marginBottom: "12px", fontWeight: 800, textTransform: "uppercase" }}>
-                GST & {itemType === 'service' ? "SAC" : "HSN"} Details
-              </h3>
-
-              <div style={{ display: "grid", gap: "14px" }}>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* OPENING STOCK & MINIMUM STOCK */}
+            {itemType === 'physical' && (
+              <div style={{ marginBottom: "16px", background: "#F8FAFC", padding: "14px", borderRadius: "14px", border: "1px solid #E2E8F0" }}>
+                <label style={labelStyle}>Inventory & Stock Levels</label>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
                   <div>
-                    <label style={labelStyle}>{itemType === 'service' ? "SAC Code" : "HSN Code"}</label>
-                    <input
-                      type="text"
-                      value={hsnCode}
-                      onChange={(e) => setHsnCode(e.target.value)}
-                      placeholder={itemType === 'service' ? "e.g. 9988" : "e.g. 1001"}
-                      style={inputStyle}
-                    />
-                  </div>
-
-                  <div>
-                    <label style={labelStyle}>GST Percentage (%)</label>
+                    <span style={{ fontSize: "11px", fontWeight: 700, color: "#64748B", display: "block", marginBottom: "4px" }}>Opening Stock</span>
                     <input
                       type="number"
+                      value={openingStock}
+                      onChange={(e) => setOpeningStock(Number(e.target.value))}
+                      disabled={trackExpiry && batchesList.length > 0}
+                      style={{ ...inputStyle, opacity: trackExpiry && batchesList.length > 0 ? 0.7 : 1 }}
                       min="0"
-                      max="100"
-                      step="0.1"
-                      value={gstPercentage}
-                      onChange={(e) => setGstPercentage(e.target.value)}
-                      placeholder="e.g. 18"
+                    />
+                    {trackExpiry && batchesList.length > 0 && (
+                      <span style={{ fontSize: "10px", color: "#2563EB", fontWeight: 700, display: "block", marginTop: "3px" }}>
+                        Auto-calculated from opening batches
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <span style={{ fontSize: "11px", fontWeight: 700, color: "#64748B", display: "block", marginBottom: "4px" }}>Minimum Stock Alert</span>
+                    <input
+                      type="number"
+                      value={minimumStock}
+                      onChange={(e) => setMinimumStock(Number(e.target.value))}
                       style={inputStyle}
+                      min="0"
                     />
                   </div>
                 </div>
-
-                <div>
-                  <label style={labelStyle}>Tax Category</label>
-                  <select
-                    value={gstTaxCategory}
-                    onChange={(e) => setGstTaxCategory(e.target.value)}
-                    style={inputStyle}
-                  >
-                    <option value="Taxable">Taxable</option>
-                    <option value="Exempt">Exempt</option>
-                    <option value="Zero-Rated">Zero-Rated</option>
-                  </select>
-                </div>
-
-                {showGstPricingType && (
-                  <div>
-                    <label style={labelStyle}>GST Pricing Type *</label>
-                    <select
-                      value={gstCalculationType}
-                      onChange={(e) => setGstCalculationType(e.target.value as "Inclusive" | "Exclusive" | "")}
-                      style={inputStyle}
-                      required
-                    >
-                      <option value="">-- Select GST Pricing Type --</option>
-                      <option value="Exclusive">Exclusive — GST calculated on top of selling price</option>
-                      <option value="Inclusive">Inclusive — Selling price already includes GST</option>
-                    </select>
-                  </div>
-                )}
               </div>
-            </div>
+            )}
 
-            {/* INITIAL STOCK & EXPIRY (ONLY FOR PHYSICAL PRODUCTS) */}
+            {/* EXPIRY & BATCH TRACKING SECTION */}
             {itemType === 'physical' && (
-              <>
-                <div style={{
-                  background: "#EFF6FF",
-                  border: "1px solid #DBEAFE",
-                  borderRadius: "14px",
-                  padding: "16px",
-                  marginBottom: "16px",
-                }}>
-                  <h3 style={{ fontSize: "13px", color: "#1D4ED8", marginTop: 0, marginBottom: "12px", fontWeight: 800, textTransform: "uppercase" }}>
-                    Stock & Inventory
-                  </h3>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label style={labelStyle}>Opening Stock Quantity</label>
-                      <input
-                        type="number"
-                        min="0"
-                        disabled={trackExpiry}
-                        value={openingStock}
-                        onChange={(e) => setOpeningStock(Number(e.target.value))}
-                        style={{ ...inputStyle, background: trackExpiry ? "#E2E8F0" : "#F8FAFC" }}
-                      />
-                      {trackExpiry && (
-                        <p style={{ fontSize: "10px", color: "#2563EB", marginTop: "4px" }}>
-                          Calculated automatically from active batches.
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <label style={labelStyle}>Minimum Stock (Alert Level)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={minimumStock}
-                        onChange={(e) => setMinimumStock(Number(e.target.value))}
-                        style={inputStyle}
-                      />
-                    </div>
+              <div style={{ marginBottom: "16px", background: "#F8FAFC", padding: "14px", borderRadius: "14px", border: "1px solid #E2E8F0" }}>
+                <div className="flex items-center justify-between mb-3">
+                  <div>
+                    <span style={{ fontSize: "12px", fontWeight: 800, color: "#0F172A", display: "block" }}>Expiry & Batch Tracking</span>
+                    <span style={{ fontSize: "11px", color: "#64748B" }}>Track perishable items with manufacturing and expiry dates</span>
                   </div>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={trackExpiry}
+                      onChange={(e) => setTrackExpiry(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+                  </label>
                 </div>
 
-                {/* EXPIRY & BATCH TRACKING SECTION */}
-                <div style={{
-                  background: "#FFFBEB",
-                  border: "1px solid #FDE68A",
-                  borderRadius: "14px",
-                  padding: "16px",
-                }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
-                    <div>
-                      <h3 style={{ fontSize: "13px", color: "#D97706", margin: 0, fontWeight: 800, textTransform: "uppercase" }}>
-                        Expiry & Batch Tracking
-                      </h3>
-                      <p style={{ fontSize: "11px", color: "#78350F", margin: "2px 0 0" }}>
-                        Track manufacture dates, expiry lots and FEFO inventory deduction.
-                      </p>
-                    </div>
+                {trackExpiry && (
+                  <div className="mt-4 pt-3 border-t border-slate-200 space-y-3">
+                    <span style={{ fontSize: "11px", fontWeight: 800, color: "#334155", display: "block", textTransform: "uppercase" }}>Opening Batches</span>
 
-                    <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", fontWeight: 800, color: "#92400E", fontSize: "12px" }}>
-                      <input
-                        type="checkbox"
-                        checked={trackExpiry}
-                        onChange={(e) => setTrackExpiry(e.target.checked)}
-                        style={{ width: "18px", height: "18px", accentColor: "#D97706", cursor: "pointer" }}
-                      />
-                      Enable Expiry Tracking
-                    </label>
-                  </div>
+                    {batchesList.length > 0 ? (
+                      <div className="space-y-2">
+                        {batchesList.map((batch, index) => (
+                          <div key={batch.id || index} className="bg-white p-3 rounded-xl border border-slate-200 flex items-center justify-between text-xs">
+                            <div>
+                              <span className="font-extrabold text-slate-900">Batch: {batch.batch_number}</span>
+                              <div className="text-slate-500 text-[11px] mt-0.5">
+                                Qty: <strong className="text-slate-700">{batch.quantity}</strong> | Expiry: <strong className="text-rose-600">{batch.expiry_date}</strong>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveBatch(index)}
+                              className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg transition"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-xs text-amber-700 bg-amber-50 p-2.5 rounded-xl border border-amber-200 font-bold">
+                        No opening batches added yet. Please add at least one opening batch below.
+                      </div>
+                    )}
 
-                  {trackExpiry && (
-                    <div style={{ marginTop: "12px", borderTop: "1px solid #FDE68A", paddingTop: "12px", display: "grid", gap: "12px" }}>
-                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    {/* Add Batch Inputs */}
+                    <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-2 mt-2">
+                      <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <label style={labelStyle}>Batch Number *</label>
+                          <span style={{ fontSize: "10px", fontWeight: 700, color: "#64748B", display: "block", marginBottom: "2px" }}>Batch Number *</span>
                           <input
                             type="text"
-                            placeholder="e.g. BATCH-001"
                             value={newBatchNumber}
                             onChange={(e) => setNewBatchNumber(e.target.value)}
+                            placeholder="e.g. BATCH-001"
                             style={inputStyle}
                           />
                         </div>
                         <div>
-                          <label style={labelStyle}>Mfg Date</label>
-                          <input
-                            type="date"
-                            value={newMfgDate}
-                            onChange={(e) => setNewMfgDate(e.target.value)}
-                            style={inputStyle}
-                          />
-                        </div>
-                        <div>
-                          <label style={labelStyle}>Expiry Date *</label>
+                          <span style={{ fontSize: "10px", fontWeight: 700, color: "#64748B", display: "block", marginBottom: "2px" }}>Expiry Date *</span>
                           <input
                             type="date"
                             value={newExpiryDate}
@@ -1004,74 +910,94 @@ export function AddProductModal({ onClose, onSuccess, initialProduct, onOpenExis
                             style={inputStyle}
                           />
                         </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <label style={labelStyle}>Quantity *</label>
+                          <span style={{ fontSize: "10px", fontWeight: 700, color: "#64748B", display: "block", marginBottom: "2px" }}>Quantity *</span>
                           <input
                             type="number"
-                            min="1"
                             value={newBatchQty}
                             onChange={(e) => setNewBatchQty(Number(e.target.value))}
                             style={inputStyle}
+                            min="1"
                           />
                         </div>
-                      </div>
-
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={handleAddBatch}
-                          style={{
-                            padding: "8px 16px",
-                            background: "#D97706",
-                            color: "#FFFFFF",
-                            border: "none",
-                            borderRadius: "10px",
-                            fontWeight: 800,
-                            fontSize: "11px",
-                            cursor: "pointer",
-                          }}
-                        >
-                          + Add Opening Batch
-                        </button>
-                      </div>
-
-                      {batchesList.length > 0 && (
-                        <div style={{ overflowX: "auto" }}>
-                          <table style={{ width: "100%", fontSize: "11px", borderCollapse: "collapse", textAlign: "left" }}>
-                            <thead>
-                              <tr style={{ borderBottom: "1px solid #FDE68A", color: "#92400E" }}>
-                                <th style={{ padding: "6px" }}>Batch #</th>
-                                <th style={{ padding: "6px" }}>Expiry</th>
-                                <th style={{ padding: "6px" }}>Qty</th>
-                                <th style={{ padding: "6px", textAlign: "right" }}>Action</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {batchesList.map((b, idx) => (
-                                <tr key={b.id || idx} style={{ borderBottom: "1px solid #FEF3C7" }}>
-                                  <td style={{ padding: "6px", fontWeight: "bold" }}>{b.batch_number || "N/A"}</td>
-                                  <td style={{ padding: "6px" }}>{b.expiry_date}</td>
-                                  <td style={{ padding: "6px" }}>{b.quantity || b.remaining_quantity}</td>
-                                  <td style={{ padding: "6px", textAlign: "right" }}>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemoveBatch(idx)}
-                                      style={{ color: "#DC2626", background: "none", border: "none", cursor: "pointer", fontWeight: "bold" }}
-                                    >
-                                      Remove
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                        <div className="flex items-end">
+                          <button
+                            type="button"
+                            onClick={handleAddBatch}
+                            style={{ width: "100%", padding: "10px", background: "#1D4ED8", color: "#FFFFFF", fontWeight: 800, borderRadius: "10px", border: "none", cursor: "pointer", fontSize: "12px" }}
+                          >
+                            + Add Batch
+                          </button>
                         </div>
-                      )}
+                      </div>
                     </div>
-                  )}
-                </div>
-              </>
+                  </div>
+                )}
+              </div>
             )}
+
+            {/* UNIT & CATEGORY */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", marginBottom: "16px" }}>
+              <div>
+                <label style={labelStyle}>Category *</label>
+                <div className="flex gap-2">
+                  <select
+                    value={category}
+                    onChange={(e) => {
+                      if (e.target.value === "__NEW__") {
+                        setIsAddingNewCat(true);
+                        setCategory("");
+                        setCategoryId(null);
+                      } else {
+                        setIsAddingNewCat(false);
+                        const matched = categoriesList.find(c => c.name === e.target.value);
+                        setCategory(e.target.value);
+                        setCategoryId(matched ? matched.id : null);
+                      }
+                    }}
+                    style={inputStyle}
+                  >
+                    {categoriesList.map(c => (
+                      <option key={c.id} value={c.name}>{c.name}</option>
+                    ))}
+                    <option value="__NEW__">+ Add New Category...</option>
+                  </select>
+                </div>
+                {isAddingNewCat && (
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      type="text"
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value)}
+                      placeholder="Enter new category name"
+                      style={inputStyle}
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingNewCat(false)}
+                      className="px-3 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold rounded-lg"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label style={labelStyle}>Unit *</label>
+                <input
+                  type="text"
+                  value={unit}
+                  onChange={(e) => setUnit(e.target.value)}
+                  placeholder="e.g. Piece, Kg, Packet"
+                  style={inputStyle}
+                  required
+                />
+              </div>
+            </div>
           </div>
 
           {/* FOOTER */}
@@ -1090,38 +1016,37 @@ export function AddProductModal({ onClose, onSuccess, initialProduct, onOpenExis
               type="button"
               onClick={onClose}
               style={{
-                padding: "10px 20px",
-                background: "#F1F5F9",
-                border: "1px solid #CBD5E1",
+                padding: "10px 18px",
                 borderRadius: "10px",
+                border: "1px solid #CBD5E1",
+                background: "#FFFFFF",
                 color: "#475569",
-                fontSize: "13px",
                 fontWeight: 700,
+                fontSize: "13px",
                 cursor: "pointer",
               }}
             >
               Cancel
             </button>
-
             <button
               type="submit"
               disabled={submitting}
               style={{
                 padding: "10px 24px",
-                background: itemType === 'service' ? "#7C3AED" : "#2563EB",
-                border: "none",
                 borderRadius: "10px",
+                border: "none",
+                background: itemType === 'service' ? "#7C3AED" : "#2563EB",
                 color: "#FFFFFF",
-                fontSize: "13px",
                 fontWeight: 800,
+                fontSize: "13px",
                 cursor: "pointer",
                 display: "flex",
                 alignItems: "center",
                 gap: "8px",
               }}
             >
-              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              {initialProduct ? `Save Changes` : `Save ${itemType === 'service' ? 'Service' : 'Product'}`}
+              {submitting ? <Loader2 style={{ width: 16, height: 16, animation: "spin 1s linear infinite" }} /> : null}
+              {initialProduct ? "Update Item" : "Save Item"}
             </button>
           </div>
         </form>
